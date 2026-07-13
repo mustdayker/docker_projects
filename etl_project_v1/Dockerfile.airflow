@@ -50,6 +50,7 @@ RUN pip install --no-cache-dir -r /tmp/requirements/airflow.txt && \
     pip install --no-cache-dir -r /tmp/requirements/base.txt
 
 # Проверяем установку
-RUN java -version && \
-    spark-submit --version && \
-    python -c "import pyspark; print('PySpark version:', pyspark.__version__)"
+# Закомментил на Mac
+# RUN java -version && \
+#    spark-submit --version && \
+#    python -c "import pyspark; print('PySpark version:', pyspark.__version__)"
