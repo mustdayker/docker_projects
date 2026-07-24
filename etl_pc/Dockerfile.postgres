@@ -1,0 +1,9 @@
+# ./Dockerfile.postgres (минималистичный)
+
+FROM pgvector/pgvector:pg17
+
+# Копируем пользовательские скрипты инициализации
+COPY ./postgres/init /docker-entrypoint-initdb.d/
+
+# Не добавляем настройки производительности в Dockerfile,
+# они будут переданы через переменные окружения в compose.yml
