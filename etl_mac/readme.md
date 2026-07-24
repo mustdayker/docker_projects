@@ -5,7 +5,7 @@
 |----------------------------|-------------------------------------------|------------------------------------------|-----------------------------------------------------------------------------------|
 | **Jupyter**                | http://localhost:8888                     | Токен: `dataengineer`                    |                                                                                   |
 | **Airflow**                | http://localhost:8080                     | Логин: `admin` Пароль: `admin`           |                                                                                   |
-| **Superset**               | http://localhost:8088                     | Логин: `admin` Пароль: `admin`           |                                                                                   |
+| **Superset**               | http://localhost:8091                     | Логин: `admin` Пароль: `admin`           |                                                                                   |
 | **Grafana**                | http://localhost:3000                     | Логин: `admin` Пароль: `admin`           |                                                                                   |
 | **Prometheus**             | http://localhost:9090                     | -                                        |                                                                                   |
 | **KafkaUI**                | http://localhost:8082/                    |                                          | Host: `kafka` Порт: `9092`                                                       |

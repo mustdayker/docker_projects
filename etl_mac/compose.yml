@@ -280,8 +280,9 @@ services:
       retries: 3
 
   # ____________________ SUPERSET ____________________________
+  # ____________________ SUPERSET (версия для разработки с предустановленными драйверами) ____________________
   superset:
-    image: amancevice/superset:latest
+    image: apache/superset:latest-dev
     container_name: superset
     environment:
       SUPERSET_SECRET_KEY: 'my-super-secret-key-for-learning'
@@ -291,10 +292,13 @@ services:
       SUPERSET_DB_PASSWORD: airflow
       SUPERSET_DB_NAME: learn_base
       SUPERSET_LOAD_EXAMPLES: 'yes'
+      # Добавляем переменные для правильного запуска
+      SUPERSET_WEBSERVER_HOST: 0.0.0.0
+      SUPERSET_WEBSERVER_PORT: 8088
     volumes:
-      - ./superset/data:/var/lib/superset
+      - ./superset/data:/app/superset_home
     ports:
-      - "8088:8088"
+      - "8091:8088"
     depends_on:
       - postgres-db
     networks:
@@ -306,6 +310,19 @@ services:
       timeout: 30s
       retries: 5
       start_period: 60s
+    command: >
+      sh -c "
+        superset db upgrade &&
+        superset init &&
+        superset fab create-admin 
+          --username admin 
+          --firstname Admin 
+          --lastname User 
+          --email admin@example.com 
+          --password admin || true &&
+        superset run -h 0.0.0.0 -p 8088 --with-threads --reload --debugger
+      "
+
 
   # ____________________ Prometheus для сбора метрик ____________________________
   prometheus:
