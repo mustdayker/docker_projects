@@ -1,0 +1,1691 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Автономный архитектурный обзор учебной Data Engineering-платформы ETL PC: Airflow, Spark, Kafka, хранилища данных, Superset, Prometheus и Grafana.">
+  <title>ETL PC — архитектура платформы</title>
+  <script>
+    try {
+      const savedTheme = localStorage.getItem('etl-overview2-theme');
+      const systemTheme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      document.documentElement.dataset.theme = savedTheme || systemTheme;
+    } catch (error) {
+      document.documentElement.dataset.theme = 'light';
+    }
+  </script>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f3f6fa;
+      --surface: #ffffff;
+      --surface-glass: rgba(255, 255, 255, 0.88);
+      --surface-soft: #edf2f7;
+      --surface-raised: #f8fafc;
+      --text: #152033;
+      --muted: #607089;
+      --line: #dbe3ed;
+      --line-strong: #c5d1df;
+      --primary: #2563eb;
+      --primary-soft: #e7efff;
+      --cyan: #087f8c;
+      --cyan-soft: #e0f4f4;
+      --violet: #7655d6;
+      --violet-soft: #eee9ff;
+      --green: #18794e;
+      --green-soft: #e3f4ea;
+      --amber: #9a5b07;
+      --amber-soft: #fff2d8;
+      --red: #b33a48;
+      --red-soft: #ffeaed;
+      --code-bg: #111c30;
+      --code-text: #dce8ff;
+      --shadow: 0 18px 48px rgba(28, 45, 74, 0.08);
+      --shadow-small: 0 8px 24px rgba(28, 45, 74, 0.06);
+      --radius: 20px;
+    }
+
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --bg: #0b1220;
+      --surface: #141e30;
+      --surface-glass: rgba(20, 30, 48, 0.9);
+      --surface-soft: #1b2940;
+      --surface-raised: #182438;
+      --text: #e8eef8;
+      --muted: #a1aec1;
+      --line: #2b3a52;
+      --line-strong: #3c4e68;
+      --primary: #7aa7ff;
+      --primary-soft: #1a3156;
+      --cyan: #65d5db;
+      --cyan-soft: #15363e;
+      --violet: #b8a2ff;
+      --violet-soft: #2d264b;
+      --green: #75d9a5;
+      --green-soft: #173b2d;
+      --amber: #f2be69;
+      --amber-soft: #3e301b;
+      --red: #ffa2ae;
+      --red-soft: #44252e;
+      --code-bg: #080e19;
+      --code-text: #dce8ff;
+      --shadow: 0 20px 52px rgba(0, 0, 0, 0.24);
+      --shadow-small: 0 8px 24px rgba(0, 0, 0, 0.16);
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+      scroll-padding-top: 86px;
+    }
+
+    body {
+      margin: 0;
+      background:
+        radial-gradient(circle at 8% 0%, color-mix(in srgb, var(--primary) 10%, transparent), transparent 30rem),
+        radial-gradient(circle at 96% 18%, color-mix(in srgb, var(--cyan) 8%, transparent), transparent 28rem),
+        var(--bg);
+      color: var(--text);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+      font-size: 16px;
+      line-height: 1.65;
+    }
+
+    a {
+      color: var(--primary);
+      text-decoration: none;
+    }
+
+    a:hover {
+      text-decoration: underline;
+    }
+
+    button,
+    a {
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    button:focus-visible,
+    a:focus-visible {
+      outline: 3px solid var(--primary);
+      outline-offset: 3px;
+    }
+
+    .container {
+      width: min(1220px, calc(100% - 40px));
+      margin: 0 auto;
+    }
+
+    .progress {
+      position: fixed;
+      z-index: 50;
+      top: 0;
+      left: 0;
+      width: 0;
+      height: 3px;
+      background: linear-gradient(90deg, var(--primary), var(--cyan));
+    }
+
+    .topbar {
+      position: sticky;
+      z-index: 40;
+      top: 0;
+      border-bottom: 1px solid var(--line);
+      background: var(--surface-glass);
+      backdrop-filter: blur(16px);
+    }
+
+    .topbar-inner {
+      display: flex;
+      min-height: 70px;
+      align-items: center;
+      gap: 24px;
+    }
+
+    .brand {
+      display: flex;
+      flex: 0 0 auto;
+      align-items: center;
+      gap: 11px;
+      color: var(--text);
+      font-weight: 800;
+      letter-spacing: -0.025em;
+    }
+
+    .brand:hover {
+      text-decoration: none;
+    }
+
+    .brand-mark {
+      display: grid;
+      width: 36px;
+      height: 36px;
+      place-items: center;
+      border-radius: 11px;
+      background: linear-gradient(135deg, var(--primary), var(--cyan));
+      color: #ffffff;
+      font-size: 11px;
+      letter-spacing: 0.04em;
+      box-shadow: 0 7px 18px color-mix(in srgb, var(--primary) 25%, transparent);
+    }
+
+    .nav {
+      display: flex;
+      flex: 1;
+      gap: 19px;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+
+    .nav::-webkit-scrollbar {
+      display: none;
+    }
+
+    .nav a {
+      flex: 0 0 auto;
+      color: var(--muted);
+      font-size: 13px;
+      font-weight: 650;
+    }
+
+    .theme-toggle {
+      flex: 0 0 auto;
+      min-width: 112px;
+      padding: 8px 12px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: var(--surface);
+      color: var(--text);
+      cursor: pointer;
+      font: inherit;
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    .theme-toggle:hover {
+      border-color: var(--primary);
+    }
+
+    .hero {
+      display: grid;
+      grid-template-columns: minmax(0, 1.55fr) minmax(285px, 0.65fr);
+      gap: 46px;
+      align-items: center;
+      padding: 76px 0 44px;
+    }
+
+    .eyebrow {
+      margin: 0 0 12px;
+      color: var(--primary);
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+    }
+
+    h1,
+    h2,
+    h3,
+    h4,
+    p {
+      margin-top: 0;
+    }
+
+    h1 {
+      max-width: 820px;
+      margin-bottom: 22px;
+      font-size: clamp(40px, 5.4vw, 70px);
+      line-height: 1.03;
+      letter-spacing: -0.055em;
+    }
+
+    h1 span {
+      color: var(--primary);
+    }
+
+    h2 {
+      margin-bottom: 12px;
+      font-size: clamp(28px, 3vw, 39px);
+      line-height: 1.15;
+      letter-spacing: -0.035em;
+    }
+
+    h3 {
+      margin-bottom: 9px;
+      font-size: 19px;
+      line-height: 1.3;
+      letter-spacing: -0.015em;
+    }
+
+    h4 {
+      margin-bottom: 8px;
+      font-size: 15px;
+    }
+
+    .lead {
+      max-width: 760px;
+      margin-bottom: 24px;
+      color: var(--muted);
+      font-size: 18px;
+    }
+
+    .badges,
+    .tag-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .badge,
+    .tag {
+      display: inline-flex;
+      align-items: center;
+      border-radius: 999px;
+      font-weight: 700;
+    }
+
+    .badge {
+      padding: 6px 11px;
+      border: 1px solid var(--line);
+      background: var(--surface-glass);
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    .tag {
+      padding: 5px 10px;
+      background: var(--surface-soft);
+      color: var(--muted);
+      font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+      font-size: 11px;
+    }
+
+    .hero-card {
+      position: relative;
+      overflow: hidden;
+      padding: 28px;
+      border: 1px solid var(--line);
+      border-radius: 24px;
+      background: var(--surface);
+      box-shadow: var(--shadow);
+    }
+
+    .hero-card::before {
+      position: absolute;
+      top: 0;
+      right: 0;
+      left: 0;
+      height: 4px;
+      background: linear-gradient(90deg, var(--primary), var(--cyan), var(--violet));
+      content: "";
+    }
+
+    .status {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      margin-bottom: 19px;
+      color: var(--green);
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.09em;
+      text-transform: uppercase;
+    }
+
+    .status::before {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--green);
+      box-shadow: 0 0 0 5px var(--green-soft);
+      content: "";
+    }
+
+    .hero-card dl {
+      margin: 0;
+    }
+
+    .hero-card dt {
+      margin-top: 15px;
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    .hero-card dd {
+      margin: 2px 0 0;
+      font-size: 14px;
+      font-weight: 700;
+    }
+
+    .scope-note {
+      margin: 20px 0 0;
+      padding-top: 17px;
+      border-top: 1px solid var(--line);
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 14px;
+      padding-bottom: 22px;
+    }
+
+    .metric {
+      padding: 20px 22px;
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      background: var(--surface-glass);
+    }
+
+    .metric strong {
+      display: block;
+      margin-bottom: 3px;
+      color: var(--primary);
+      font-size: 30px;
+      line-height: 1.15;
+      letter-spacing: -0.04em;
+    }
+
+    .metric span {
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    section {
+      padding: 50px 0;
+      scroll-margin-top: 76px;
+    }
+
+    .section-heading {
+      max-width: 850px;
+      margin-bottom: 27px;
+    }
+
+    .section-heading p:last-child {
+      margin-bottom: 0;
+      color: var(--muted);
+    }
+
+    .panel,
+    .card {
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: var(--surface);
+      box-shadow: var(--shadow-small);
+    }
+
+    .panel {
+      padding: 28px;
+    }
+
+    .card {
+      padding: 23px;
+    }
+
+    .card p:last-child,
+    .panel p:last-child {
+      margin-bottom: 0;
+    }
+
+    .grid-2,
+    .grid-3,
+    .grid-4 {
+      display: grid;
+      gap: 17px;
+    }
+
+    .grid-2 {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .grid-3 {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
+    .grid-4 {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+
+    .stack {
+      display: grid;
+      gap: 17px;
+    }
+
+    .mt {
+      margin-top: 18px;
+    }
+
+    .principle {
+      position: relative;
+      overflow: hidden;
+    }
+
+    .principle::after {
+      position: absolute;
+      top: 0;
+      right: 0;
+      width: 70px;
+      height: 3px;
+      background: var(--primary);
+      content: "";
+    }
+
+    .principle.cyan::after { background: var(--cyan); }
+    .principle.violet::after { background: var(--violet); }
+    .principle.green::after { background: var(--green); }
+
+    .principle p,
+    .card .muted {
+      color: var(--muted);
+      font-size: 14px;
+    }
+
+    .architecture {
+      padding: 30px;
+    }
+
+    .map {
+      display: grid;
+      grid-template-columns: 1fr 36px 1fr 36px 1.15fr 36px 1fr;
+      align-items: stretch;
+    }
+
+    .map-node {
+      display: flex;
+      min-width: 0;
+      min-height: 160px;
+      flex-direction: column;
+      justify-content: center;
+      padding: 20px 15px;
+      border: 1px solid var(--line);
+      border-top: 3px solid var(--primary);
+      border-radius: 15px;
+      background: var(--surface-soft);
+      text-align: center;
+    }
+
+    .map-node.violet { border-top-color: var(--violet); }
+    .map-node.cyan { border-top-color: var(--cyan); }
+    .map-node.green { border-top-color: var(--green); }
+
+    .map-node small {
+      display: block;
+      margin-bottom: 8px;
+      color: var(--muted);
+      font-size: 10px;
+      font-weight: 800;
+      letter-spacing: 0.09em;
+      text-transform: uppercase;
+    }
+
+    .map-node strong {
+      display: block;
+      font-size: 15px;
+      line-height: 1.45;
+    }
+
+    .map-node span {
+      display: block;
+      margin-top: 8px;
+      color: var(--muted);
+      font-size: 12px;
+      line-height: 1.5;
+    }
+
+    .map-arrow {
+      display: grid;
+      place-items: center;
+      color: var(--primary);
+      font-size: 23px;
+      font-weight: 700;
+    }
+
+    .caption {
+      margin: 19px 0 0;
+      color: var(--muted);
+      font-size: 13px;
+      text-align: center;
+    }
+
+    .monitor-strip {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      margin-top: 22px;
+      padding: 14px 18px;
+      border: 1px dashed var(--line-strong);
+      border-radius: 13px;
+      color: var(--muted);
+      font-size: 12px;
+      text-align: center;
+    }
+
+    .monitor-strip strong {
+      color: var(--amber);
+    }
+
+    .component-head {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+
+    .service-icon {
+      display: grid;
+      width: 43px;
+      height: 43px;
+      flex: 0 0 auto;
+      place-items: center;
+      border-radius: 12px;
+      background: var(--primary-soft);
+      color: var(--primary);
+      font-size: 11px;
+      font-weight: 850;
+      letter-spacing: 0.03em;
+    }
+
+    .service-icon.cyan { background: var(--cyan-soft); color: var(--cyan); }
+    .service-icon.violet { background: var(--violet-soft); color: var(--violet); }
+    .service-icon.green { background: var(--green-soft); color: var(--green); }
+    .service-icon.amber { background: var(--amber-soft); color: var(--amber); }
+    .service-icon.red { background: var(--red-soft); color: var(--red); }
+
+    .component-head h3 {
+      margin: 0;
+    }
+
+    .component-head small {
+      display: block;
+      color: var(--muted);
+      font-size: 11px;
+      font-weight: 500;
+    }
+
+    .clean-list,
+    .check-list {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+
+    .clean-list li,
+    .check-list li {
+      position: relative;
+      margin-top: 9px;
+      padding-left: 17px;
+      color: var(--muted);
+      font-size: 14px;
+    }
+
+    .clean-list li::before {
+      position: absolute;
+      top: 0.72em;
+      left: 1px;
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: var(--primary);
+      content: "";
+    }
+
+    .check-list li::before {
+      position: absolute;
+      left: 0;
+      color: var(--green);
+      content: "✓";
+      font-weight: 800;
+    }
+
+    code {
+      padding: 0.15em 0.38em;
+      border-radius: 5px;
+      background: var(--surface-soft);
+      color: var(--text);
+      font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+      font-size: 0.88em;
+      overflow-wrap: anywhere;
+    }
+
+    .file-link {
+      display: inline-block;
+      max-width: 100%;
+      margin-top: 14px;
+      overflow-wrap: anywhere;
+      font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+      font-size: 11px;
+      font-weight: 650;
+    }
+
+    .table-wrap {
+      overflow-x: auto;
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      background: var(--surface);
+      box-shadow: var(--shadow-small);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+
+    th,
+    td {
+      padding: 14px 16px;
+      border-bottom: 1px solid var(--line);
+      text-align: left;
+      vertical-align: top;
+    }
+
+    th {
+      background: var(--surface-soft);
+      color: var(--muted);
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.055em;
+      text-transform: uppercase;
+    }
+
+    tbody tr:last-child td {
+      border-bottom: 0;
+    }
+
+    tbody tr:hover {
+      background: var(--surface-raised);
+    }
+
+    td:first-child {
+      color: var(--text);
+      font-weight: 700;
+    }
+
+    .flow {
+      display: grid;
+      grid-template-columns: 1fr 34px 1fr 34px 1fr;
+      align-items: center;
+      gap: 0;
+      margin: 15px 0 20px;
+    }
+
+    .flow-node {
+      padding: 13px 10px;
+      border: 1px solid var(--line);
+      border-radius: 11px;
+      background: var(--surface-soft);
+      font-size: 12px;
+      font-weight: 750;
+      text-align: center;
+    }
+
+    .flow-arrow {
+      color: var(--primary);
+      font-size: 20px;
+      text-align: center;
+    }
+
+    .resource-band {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 1px;
+      overflow: hidden;
+      margin: 18px 0;
+      border: 1px solid var(--line);
+      border-radius: 13px;
+      background: var(--line);
+    }
+
+    .resource-band div {
+      padding: 16px 10px;
+      background: var(--surface-raised);
+      text-align: center;
+    }
+
+    .resource-band strong {
+      display: block;
+      color: var(--violet);
+      font-size: 22px;
+    }
+
+    .resource-band span {
+      color: var(--muted);
+      font-size: 11px;
+    }
+
+    .callout {
+      padding: 18px 20px;
+      border: 1px solid var(--line);
+      border-left: 4px solid var(--primary);
+      border-radius: 12px;
+      background: var(--primary-soft);
+      color: var(--muted);
+      font-size: 14px;
+    }
+
+    .callout.warning {
+      border-left-color: var(--amber);
+      background: var(--amber-soft);
+    }
+
+    .callout strong {
+      color: var(--text);
+    }
+
+    .tree {
+      overflow-x: auto;
+      margin: 0;
+      padding: 24px;
+      border-radius: 16px;
+      background: var(--code-bg);
+      color: var(--code-text);
+      font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+      font-size: 12px;
+      line-height: 1.75;
+    }
+
+    .deployment-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+      gap: 18px;
+    }
+
+    .notice-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 15px;
+    }
+
+    .notice {
+      padding: 20px;
+      border: 1px solid var(--line);
+      border-left: 4px solid var(--amber);
+      border-radius: 14px;
+      background: var(--surface);
+    }
+
+    .notice.critical {
+      border-left-color: var(--red);
+    }
+
+    .notice h3 {
+      margin-bottom: 6px;
+      font-size: 16px;
+    }
+
+    .notice p {
+      margin-bottom: 0;
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    .summary {
+      display: flex;
+      align-items: center;
+      gap: 22px;
+      margin-top: 24px;
+      padding: 25px 28px;
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      background: linear-gradient(120deg, var(--primary-soft), var(--cyan-soft));
+    }
+
+    .summary-mark {
+      display: grid;
+      width: 56px;
+      height: 56px;
+      flex: 0 0 auto;
+      place-items: center;
+      border-radius: 16px;
+      background: var(--primary);
+      color: #ffffff;
+      font-size: 14px;
+      font-weight: 850;
+    }
+
+    .summary p {
+      margin: 0;
+      color: var(--muted);
+    }
+
+    .summary strong {
+      color: var(--text);
+    }
+
+    footer {
+      margin-top: 40px;
+      padding: 28px 0;
+      border-top: 1px solid var(--line);
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    .footer-inner {
+      display: flex;
+      justify-content: space-between;
+      gap: 20px;
+    }
+
+    .back-top {
+      flex: 0 0 auto;
+      font-weight: 700;
+    }
+
+    @media (max-width: 1050px) {
+      .hero {
+        grid-template-columns: minmax(0, 1.35fr) minmax(260px, 0.65fr);
+        gap: 28px;
+      }
+
+      .metrics {
+        grid-template-columns: repeat(3, 1fr);
+      }
+
+      .grid-4 {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+
+      .grid-3 {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+
+      .map {
+        grid-template-columns: 1fr 28px 1fr;
+        gap: 12px 0;
+      }
+
+      .map-node:nth-of-type(5) {
+        grid-column: 1;
+      }
+
+      .map > :nth-child(4) {
+        display: none;
+      }
+
+      .map > :nth-child(5) {
+        grid-column: 1 / -1;
+        min-height: 120px;
+      }
+
+      .map > :nth-child(6) {
+        display: none;
+      }
+
+      .map > :nth-child(7) {
+        grid-column: 1 / -1;
+        min-height: 120px;
+      }
+    }
+
+    @media (max-width: 760px) {
+      .container {
+        width: min(100% - 26px, 1220px);
+      }
+
+      .topbar-inner {
+        min-height: 62px;
+        gap: 12px;
+      }
+
+      .nav {
+        display: none;
+      }
+
+      .theme-toggle {
+        min-width: 0;
+        margin-left: auto;
+      }
+
+      .hero {
+        grid-template-columns: 1fr;
+        gap: 24px;
+        padding: 48px 0 30px;
+      }
+
+      h1 {
+        font-size: clamp(38px, 12vw, 56px);
+      }
+
+      .lead {
+        font-size: 16px;
+      }
+
+      .metrics,
+      .grid-2,
+      .grid-3,
+      .grid-4,
+      .notice-grid,
+      .deployment-grid {
+        grid-template-columns: 1fr;
+      }
+
+      .metrics {
+        grid-template-columns: repeat(2, 1fr);
+      }
+
+      section {
+        padding: 38px 0;
+      }
+
+      .architecture,
+      .panel {
+        padding: 20px;
+      }
+
+      .map {
+        grid-template-columns: 1fr;
+        gap: 9px;
+      }
+
+      .map > :nth-child(n) {
+        display: flex;
+        grid-column: 1;
+        min-height: 0;
+      }
+
+      .map-arrow {
+        min-height: 24px;
+        transform: rotate(90deg);
+      }
+
+      .monitor-strip,
+      .summary,
+      .footer-inner {
+        align-items: flex-start;
+        flex-direction: column;
+      }
+
+      .flow {
+        grid-template-columns: 1fr;
+        gap: 8px;
+      }
+
+      .flow-arrow {
+        transform: rotate(90deg);
+      }
+
+      .resource-band {
+        grid-template-columns: repeat(2, 1fr);
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html {
+        scroll-behavior: auto;
+      }
+    }
+
+    @media print {
+      :root,
+      :root[data-theme="dark"] {
+        --bg: #ffffff;
+        --surface: #ffffff;
+        --surface-glass: #ffffff;
+        --surface-soft: #f2f4f7;
+        --surface-raised: #f8f9fb;
+        --text: #111111;
+        --muted: #444444;
+        --line: #cccccc;
+        --line-strong: #aaaaaa;
+        --primary: #174da0;
+        --shadow: none;
+        --shadow-small: none;
+      }
+
+      body {
+        background: #ffffff;
+        font-size: 11pt;
+      }
+
+      .topbar,
+      .progress,
+      .back-top {
+        display: none;
+      }
+
+      .container {
+        width: 100%;
+      }
+
+      .hero {
+        grid-template-columns: 1.5fr 0.7fr;
+        padding-top: 20px;
+      }
+
+      section {
+        padding: 22px 0;
+      }
+
+      .card,
+      .panel,
+      .notice,
+      .table-wrap,
+      .summary {
+        break-inside: avoid;
+      }
+
+      a {
+        color: inherit;
+      }
+    }
+  </style>
+</head>
+<body id="top">
+  <div class="progress" id="progress" aria-hidden="true"></div>
+
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a class="brand" href="#top" aria-label="ETL PC — к началу страницы">
+        <span class="brand-mark">ETL</span>
+        <span>Architecture Review</span>
+      </a>
+      <nav class="nav" aria-label="Содержание">
+        <a href="#architecture">Архитектура</a>
+        <a href="#airflow">Airflow</a>
+        <a href="#compute">Spark + Jupyter</a>
+        <a href="#storage">Хранилища</a>
+        <a href="#streaming">Kafka + BI</a>
+        <a href="#monitoring">Мониторинг</a>
+        <a href="#deployment">Развёртывание</a>
+        <a href="#limits">Ограничения</a>
+      </nav>
+      <button class="theme-toggle" id="theme-toggle" type="button" aria-pressed="false">Тёмная тема</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <div class="hero">
+      <div>
+        <p class="eyebrow">Локальная Data Engineering-платформа</p>
+        <h1>Архитектура <span>ETL PC</span></h1>
+        <p class="lead">Учебная экосистема, объединяющая оркестрацию, распределённые вычисления, потоковый транспорт, полиглотное хранение, BI и сквозной мониторинг в одном Docker Compose-проекте.</p>
+        <div class="badges">
+          <span class="badge">Docker Compose</span>
+          <span class="badge">Airflow 2.7.1</span>
+          <span class="badge">Spark 3.5.0</span>
+          <span class="badge">Kafka KRaft</span>
+          <span class="badge">PostgreSQL 17 + pgvector</span>
+          <span class="badge">Prometheus + Grafana</span>
+        </div>
+      </div>
+      <aside class="hero-card" aria-label="Сведения об архитектурном обзоре">
+        <div class="status">Архитектурный срез</div>
+        <dl>
+          <dt>Тип развёртывания</dt>
+          <dd>Один Docker-хост · bridge-сеть</dd>
+          <dt>Основной сценарий</dt>
+          <dd>Локальное обучение и эксперименты</dd>
+          <dt>Оркестрация</dt>
+          <dd>Airflow LocalExecutor</dd>
+          <dt>Вычисления</dt>
+          <dd>Spark Standalone · 1 Master + 2 Workers</dd>
+          <dt>Источники обзора</dt>
+          <dd>Compose, Dockerfile, requirements и конфигурации</dd>
+        </dl>
+        <p class="scope-note">DAG и рабочие скрипты не анализировались. Документ описывает инфраструктуру и предусмотренные связи, но не фактические маршруты данных.</p>
+      </aside>
+    </div>
+
+    <div class="metrics" aria-label="Ключевые показатели конфигурации">
+      <div class="metric"><strong>25</strong><span>описаний сервисов в Compose</span></div>
+      <div class="metric"><strong>23</strong><span>запускаются без профилей</span></div>
+      <div class="metric"><strong>20</strong><span>ядер объявлено Spark Workers</span></div>
+      <div class="metric"><strong>36 ГБ</strong><span>памяти Spark Workers</span></div>
+      <div class="metric"><strong>9</strong><span>именованных Docker volumes</span></div>
+    </div>
+
+    <section id="architecture">
+      <div class="section-heading">
+        <p class="eyebrow">01 / Общая архитектура</p>
+        <h2>Разделение управления, вычислений и хранения</h2>
+        <p>Платформа не является production-кластером. Это модульный полигон для изучения ETL/ELT, Spark, Kafka, различных СУБД и наблюдаемости инфраструктуры.</p>
+      </div>
+
+      <div class="panel architecture">
+        <div class="map" aria-label="Логическая схема платформы">
+          <div class="map-node">
+            <small>Control plane</small>
+            <strong>Apache Airflow</strong>
+            <span>Scheduler · Webserver<br>LocalExecutor · PostgreSQL metadata</span>
+          </div>
+          <div class="map-arrow" aria-hidden="true">→</div>
+          <div class="map-node violet">
+            <small>Compute clients</small>
+            <strong>Airflow + JupyterLab</strong>
+            <span>spark-submit<br>Spark 3.5.0 · PySpark · Java 11</span>
+          </div>
+          <div class="map-arrow" aria-hidden="true">→</div>
+          <div class="map-node cyan">
+            <small>Data plane</small>
+            <strong>Spark Standalone</strong>
+            <span>1 Master · 2 Workers<br>20 ядер · 36 ГБ RAM</span>
+          </div>
+          <div class="map-arrow" aria-hidden="true">→</div>
+          <div class="map-node green">
+            <small>Data services</small>
+            <strong>Хранилища и Kafka</strong>
+            <span>PostgreSQL · MinIO · ClickHouse<br>MongoDB · Redis · Kafka KRaft</span>
+          </div>
+        </div>
+        <div class="monitor-strip">
+          <span>Exporters и Spark / MinIO metrics</span><span aria-hidden="true">→</span><strong>Prometheus</strong><span aria-hidden="true">→</span><strong>Grafana</strong><span>· отдельный контур наблюдаемости</span>
+        </div>
+        <p class="caption">JupyterLab также может самостоятельно обращаться к Spark Master. Superset работает поверх слоя данных и использует PostgreSQL в конфигурации сервиса.</p>
+      </div>
+
+      <div class="grid-4 mt">
+        <article class="card principle">
+          <h3>Control plane / Data plane</h3>
+          <p>Airflow управляет выполнением задач, а ресурсоёмкие преобразования вынесены в отдельный Spark Standalone-кластер.</p>
+        </article>
+        <article class="card principle cyan">
+          <h3>Полиглотное хранение</h3>
+          <p>Реляционные, объектные, колоночные, документные, векторные и in-memory модели собраны в одном стенде.</p>
+        </article>
+        <article class="card principle violet">
+          <h3>Pull-мониторинг</h3>
+          <p>Prometheus опрашивает exporters и HTTP-endpoints сервисов. Grafana получает данные через Prometheus.</p>
+        </article>
+        <article class="card principle green">
+          <h3>Общие каталоги</h3>
+          <p>Bind mounts связывают Airflow, Jupyter и Spark через приложения, конфигурации, модули и datasets.</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="components">
+      <div class="section-heading">
+        <p class="eyebrow">02 / Компоненты</p>
+        <h2>Карта сервисов и их ответственности</h2>
+        <p>Compose содержит 25 определений сервисов. Профиль <code>setup</code> выделен для Spark metrics setup, профиль <code>manual</code> — для Kafka Producer.</p>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Слой</th><th>Сервисы</th><th>Архитектурная роль</th></tr></thead>
+          <tbody>
+            <tr><td>Оркестрация</td><td><code>airflow-init</code>, <code>airflow-scheduler</code>, <code>airflow-webserver</code></td><td>Инициализация метаданных, планирование и выполнение задач, веб-интерфейс.</td></tr>
+            <tr><td>Вычисления</td><td><code>spark-master</code>, <code>spark-worker-1</code>, <code>spark-worker-2</code></td><td>Отдельный Spark Standalone-кластер для распределённой обработки.</td></tr>
+            <tr><td>Разработка</td><td><code>jupyter</code></td><td>Интерактивный анализ, Spark-клиент, Data Science и ML/LLM-эксперименты.</td></tr>
+            <tr><td>Потоковый транспорт</td><td><code>kafka</code>, <code>kafka-ui</code>, <code>kafka-producer</code></td><td>Одноброкерный KRaft-кластер, администрирование и необязательная генерация событий.</td></tr>
+            <tr><td>Хранилища</td><td><code>postgres-db</code>, <code>minio</code>, <code>clickhouse</code>, <code>mongodb</code>, <code>redis</code></td><td>Разные модели данных и сценарии интеграции.</td></tr>
+            <tr><td>Администрирование БД</td><td><code>mongo-express</code>, <code>redis-commander</code></td><td>Веб-интерфейсы для MongoDB и Redis.</td></tr>
+            <tr><td>BI</td><td><code>superset</code></td><td>Визуализация и исследование данных.</td></tr>
+            <tr><td>Метрики приложений</td><td><code>postgres-exporter</code>, <code>statsd-exporter</code></td><td>Преобразование метрик PostgreSQL и Airflow в формат Prometheus.</td></tr>
+            <tr><td>Инфраструктурные метрики</td><td><code>node-exporter</code>, <code>cadvisor</code></td><td>Метрики хоста и контейнеров.</td></tr>
+            <tr><td>Наблюдаемость</td><td><code>prometheus</code>, <code>grafana</code></td><td>Сбор и хранение метрик, визуализация dashboards.</td></tr>
+            <tr><td>Вспомогательный профиль</td><td><code>spark-metrics-setup</code></td><td>Отдельная setup-задача для записи Spark metrics configuration.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="callout mt"><strong>Единая сеть:</strong> все сервисы подключены к <code>data-eng-net</code> с драйвером <code>bridge</code>. Внутренние соединения используют DNS-имена контейнеров: <code>postgres-db:5432</code>, <code>spark-master:7077</code>, <code>minio:9000</code>, <code>kafka:9092</code>.</div>
+    </section>
+
+    <section id="airflow">
+      <div class="section-heading">
+        <p class="eyebrow">03 / Оркестрация</p>
+        <h2>Apache Airflow</h2>
+        <p>Три контейнера собираются из одного образа. Отдельных Airflow Workers нет: при <code>LocalExecutor</code> задачи выполняются процессами внутри контейнера планировщика.</p>
+      </div>
+      <div class="grid-3">
+        <article class="card">
+          <div class="component-head"><span class="service-icon">IN</span><div><h3>airflow-init</h3><small>Одноразовая инициализация</small></div></div>
+          <ul class="clean-list">
+            <li>Ожидает доступности PostgreSQL.</li>
+            <li>Выполняет <code>airflow db init</code>.</li>
+            <li>Создаёт администратора.</li>
+            <li>Не является постоянным runtime-компонентом.</li>
+          </ul>
+        </article>
+        <article class="card">
+          <div class="component-head"><span class="service-icon violet">SC</span><div><h3>airflow-scheduler</h3><small>Планирование и execution</small></div></div>
+          <ul class="clean-list">
+            <li><code>LocalExecutor</code>.</li>
+            <li>Интервал обработки DAG-файлов — 30 с.</li>
+            <li>Healthcheck SchedulerJob.</li>
+            <li>StatsD-метрики включены.</li>
+          </ul>
+        </article>
+        <article class="card">
+          <div class="component-head"><span class="service-icon cyan">UI</span><div><h3>airflow-webserver</h3><small>Веб-интерфейс и API</small></div></div>
+          <ul class="clean-list">
+            <li>Порт хоста <code>8080</code>.</li>
+            <li>Два worker-процесса веб-сервера.</li>
+            <li>Healthcheck <code>/health</code>.</li>
+            <li>StatsD-метрики включены.</li>
+          </ul>
+        </article>
+      </div>
+      <div class="grid-2 mt">
+        <article class="panel">
+          <h3>Общие параметры Airflow</h3>
+          <ul class="check-list">
+            <li>Версия Airflow — 2.7.1.</li>
+            <li>Метаданные — PostgreSQL, база <code>airflow</code>.</li>
+            <li>Примеры DAG и стандартные connections отключены.</li>
+            <li>Новые DAG создаются приостановленными.</li>
+            <li>Scheduler и Webserver перезапускаются автоматически.</li>
+          </ul>
+          <a class="file-link" href="../compose.yml">compose.yml:75–206</a>
+        </article>
+        <article class="panel">
+          <h3>Состав пользовательского образа</h3>
+          <p class="muted">Поверх <code>apache/airflow:2.7.1</code> установлены GCC/G++, OpenJDK 11, сетевые утилиты и полный Spark 3.5.0. Дистрибутив Spark распаковывается из локального архива, а <code>spark-submit</code> доступен через <code>PATH</code>.</p>
+          <p class="muted">Python-зависимости включают PySpark, клиентов PostgreSQL, S3/MinIO и Redis. Pandas, NumPy и SQLAlchemy ограничены по версиям ради совместимости с Airflow.</p>
+          <a class="file-link" href="../Dockerfile.airflow">Dockerfile.airflow</a>
+          <span> · </span>
+          <a class="file-link" href="../requirements/airflow.txt">requirements/airflow.txt</a>
+        </article>
+      </div>
+    </section>
+
+    <section id="compute">
+      <div class="section-heading">
+        <p class="eyebrow">04 / Вычислительный слой</p>
+        <h2>Spark Standalone и JupyterLab</h2>
+        <p>Классический Spark-кластер без YARN и Kubernetes. Airflow и Jupyter выступают клиентами и обращаются к Master по адресу <code>spark://spark-master:7077</code>.</p>
+      </div>
+
+      <div class="panel">
+        <div class="flow" aria-label="Связь Spark-компонентов">
+          <div class="flow-node">Airflow / Jupyter<br><small>Spark clients</small></div>
+          <div class="flow-arrow" aria-hidden="true">→</div>
+          <div class="flow-node">Spark Master<br><small>RPC 7077 · UI 8085</small></div>
+          <div class="flow-arrow" aria-hidden="true">→</div>
+          <div class="flow-node">Worker 1 + Worker 2<br><small>UI 8086 / 8087</small></div>
+        </div>
+        <div class="resource-band" aria-label="Ресурсы Spark">
+          <div><strong>10 × 2</strong><span>ядер на Workers</span></div>
+          <div><strong>18 ГБ × 2</strong><span>памяти Workers</span></div>
+          <div><strong>2 × 5</strong><span>executors × cores</span></div>
+          <div><strong>8 ГБ</strong><span>на executor</span></div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Параметр</th><th>Master</th><th>Worker 1</th><th>Worker 2</th></tr></thead>
+            <tbody>
+              <tr><td>Образ</td><td>apache/spark:3.5.0</td><td>apache/spark:3.5.0</td><td>apache/spark:3.5.0</td></tr>
+              <tr><td>Ресурсы</td><td>Не заданы</td><td>10 ядер · 18 ГБ</td><td>10 ядер · 18 ГБ</td></tr>
+              <tr><td>Служебный порт</td><td>7077</td><td>7078</td><td>7079</td></tr>
+              <tr><td>Web UI на хосте</td><td>8085</td><td>8086</td><td>8087</td></tr>
+              <tr><td>Порт приложения</td><td>—</td><td>4040</td><td>4041</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="caption">Ресурсы Workers — параметры Spark, а не Docker CPU/memory limits. В Compose жёстких лимитов контейнеров нет.</p>
+      </div>
+
+      <div class="grid-2 mt">
+        <article class="card">
+          <div class="component-head"><span class="service-icon violet">SP</span><h3>Параметры приложений Spark</h3></div>
+          <ul class="clean-list">
+            <li>2 executor по 5 ядер и 8 ГБ.</li>
+            <li>Driver memory — 4 ГБ.</li>
+            <li>Максимум 10 ядер на приложение.</li>
+            <li>Adaptive Query Execution и coalesce partitions включены.</li>
+            <li>Сериализация — Kryo.</li>
+            <li><code>spark.sql.catalogImplementation=hive</code>.</li>
+            <li>Event logging выключен.</li>
+          </ul>
+          <a class="file-link" href="../spark/conf/spark-defaults.conf">spark/conf/spark-defaults.conf</a>
+        </article>
+        <article class="card">
+          <div class="component-head"><span class="service-icon green">S3</span><h3>Spark → MinIO через S3A</h3></div>
+          <p class="muted">Настройки продублированы в <code>spark-defaults.conf</code> и <code>core-site.xml</code>: endpoint <code>http://minio:9000</code>, path-style access, <code>S3AFileSystem</code>, статические ключи и отключённый SSL.</p>
+          <div class="callout warning"><strong>Iceberg подготовлен, но не активен.</strong> Catalog и extensions присутствуют только в закомментированной конфигурации. Вариант lakehouse «Spark + Iceberg + MinIO» по умолчанию не включён.</div>
+          <a class="file-link" href="../spark/conf/core-site.xml">spark/conf/core-site.xml</a>
+        </article>
+      </div>
+
+      <div class="grid-2 mt">
+        <article class="panel">
+          <div class="component-head"><span class="service-icon cyan">JL</span><h3>JupyterLab</h3></div>
+          <p class="muted">Образ строится от <code>apache/spark:3.5.0</code>, поэтому Jupyter уже содержит Spark-клиента. Рабочий пользователь — <code>jovyan</code>, Web UI доступен на порту <code>8888</code>.</p>
+          <ul class="clean-list">
+            <li><code>PYTHONPATH=/home/jovyan/work</code>.</li>
+            <li>Общий доступ к Spark config, apps и datasets.</li>
+            <li>JupyterLab, Matplotlib, Seaborn, Plotly и scikit-learn.</li>
+            <li>LangChain, Sentence Transformers, Ollama client и pgvector.</li>
+          </ul>
+          <a class="file-link" href="../Dockerfile.jupyter">Dockerfile.jupyter</a>
+          <span> · </span>
+          <a class="file-link" href="../requirements/jupyter.txt">requirements/jupyter.txt</a>
+        </article>
+        <article class="panel">
+          <h3>Важные границы вычислительного слоя</h3>
+          <ul class="clean-list">
+            <li>Отдельного Hive Metastore в Compose нет.</li>
+            <li>Spark History Server не запущен.</li>
+            <li>Выключенный event logging не формирует штатную историю для History Server.</li>
+            <li>Сервиса Ollama нет — установлен только Python-клиент.</li>
+            <li><code>spark/external-jars</code> предусмотрен для коннекторов, но JAR-файлы в текущем срезе репозитория не обнаружены.</li>
+          </ul>
+        </article>
+      </div>
+    </section>
+
+    <section id="storage">
+      <div class="section-heading">
+        <p class="eyebrow">05 / Данные</p>
+        <h2>Полиглотный слой хранения</h2>
+        <p>Каждая СУБД представлена отдельным одиночным сервисом. Это позволяет исследовать разные интеграции, но не обеспечивает отказоустойчивость.</p>
+      </div>
+
+      <div class="grid-2">
+        <article class="card">
+          <div class="component-head"><span class="service-icon green">PG</span><div><h3>PostgreSQL 17 + pgvector</h3><small>Реляционные и векторные данные</small></div></div>
+          <p class="muted">Активный образ — <code>pgvector/pgvector:pg17</code>; вариант PostgreSQL 15 закомментирован. Порт <code>5432</code>, постоянный volume <code>postgres_data</code>.</p>
+          <ul class="clean-list">
+            <li>Базы <code>airflow</code>, <code>learn_base</code>, <code>vector_db</code>.</li>
+            <li>Метаданные Airflow и учебные реляционные данные.</li>
+            <li>Потенциальная vector DB и источник/приёмник для Spark и Superset.</li>
+            <li>Объявлены shared buffers 256 MB, maintenance work mem 128 MB, cache size 1 GB и 200 connections.</li>
+          </ul>
+          <a class="file-link" href="../Dockerfile.postgres">Dockerfile.postgres</a>
+          <span> · </span>
+          <a class="file-link" href="../compose.yml">compose.yml:4–31</a>
+        </article>
+        <article class="card">
+          <div class="component-head"><span class="service-icon green">S3</span><div><h3>MinIO</h3><small>S3-совместимое объектное хранилище</small></div></div>
+          <p class="muted">Один узел с постоянным volume <code>minio_data</code>. S3 API доступен на <code>9000</code>, Web Console — на <code>9001</code>.</p>
+          <ul class="clean-list">
+            <li>Основной кандидат на роль объектного Data Lake.</li>
+            <li>Интеграция со Spark через Hadoop S3A.</li>
+            <li>Публичный endpoint метрик для Prometheus.</li>
+            <li>Создание buckets в Compose не описано.</li>
+          </ul>
+          <a class="file-link" href="../compose.yml">compose.yml:460–481</a>
+        </article>
+        <article class="card">
+          <div class="component-head"><span class="service-icon amber">CH</span><div><h3>ClickHouse</h3><small>Колоночная аналитическая СУБД</small></div></div>
+          <p class="muted">Версия <code>24.3.3.102-alpine</code>. HTTP — <code>8123</code>, Native TCP на хосте — <code>9002</code>, дополнительно опубликован <code>9009</code>.</p>
+          <ul class="clean-list">
+            <li>Отдельные volumes для данных и логов.</li>
+            <li>Пользовательские конфигурационные файлы не подключены.</li>
+            <li>Healthcheck закомментирован.</li>
+            <li>Кластер, шардирование и репликация не настроены.</li>
+          </ul>
+        </article>
+        <article class="card">
+          <div class="component-head"><span class="service-icon cyan">MG</span><div><h3>MongoDB + Mongo Express</h3><small>Документное хранилище и Web UI</small></div></div>
+          <p class="muted">MongoDB использует <code>mongo:latest</code>, root-аутентификацию и начальную базу <code>admin</code>. Внутренний порт <code>27017</code>, внешний — <code>27018</code>.</p>
+          <ul class="clean-list">
+            <li>Volumes для данных и конфигурации.</li>
+            <li>Replica Set и шардирование не настроены.</li>
+            <li>Mongo Express доступен на порту <code>8083</code>.</li>
+            <li>Web UI защищён собственной Basic Auth.</li>
+          </ul>
+        </article>
+        <article class="card">
+          <div class="component-head"><span class="service-icon red">RD</span><div><h3>Redis + Redis Commander</h3><small>In-memory данные и Web UI</small></div></div>
+          <p class="muted">Redis 7 Alpine использует парольную аутентификацию. Внутренний порт <code>6379</code>, внешний — <code>6380</code>; Commander доступен на <code>8084</code>.</p>
+          <ul class="clean-list">
+            <li><code>appendonly no</code>.</li>
+            <li>Named volume отсутствует.</li>
+            <li>Долговременная персистентность не обеспечивается.</li>
+            <li>Redis не является брокером Airflow.</li>
+          </ul>
+        </article>
+        <article class="card">
+          <h3>Распределение ролей PostgreSQL</h3>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>База</th><th>Назначение</th></tr></thead>
+              <tbody>
+                <tr><td>airflow</td><td>Метаданные Airflow и подключение postgres-exporter.</td></tr>
+                <tr><td>learn_base</td><td>Учебные данные и PostgreSQL-настройки Superset.</td></tr>
+                <tr><td>vector_db</td><td>Заявленная база для векторных сценариев.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </article>
+      </div>
+      <div class="callout warning mt"><strong>Настройки PostgreSQL требуют отдельной проверки.</strong> Переменные <code>POSTGRES_SHARED_BUFFERS</code>, <code>POSTGRES_MAINTENANCE_WORK_MEM</code> и аналогичные не являются стандартными переменными официального PostgreSQL-образа. Их применение зависит от инициализационного механизма, который в данном обзоре не анализировался.</div>
+    </section>
+
+    <section id="streaming">
+      <div class="section-heading">
+        <p class="eyebrow">06 / Потоки и BI</p>
+        <h2>Kafka KRaft и Apache Superset</h2>
+        <p>Kafka образует минимальный потоковый контур без ZooKeeper. Superset добавляет отдельный интерфейс визуализации и исследования данных.</p>
+      </div>
+
+      <div class="grid-2">
+        <article class="panel">
+          <div class="component-head"><span class="service-icon cyan">K</span><div><h3>Apache Kafka</h3><small>Один узел · broker + controller</small></div></div>
+          <div class="flow" aria-label="Состав потокового контура">
+            <div class="flow-node">Producer<br><small>profile manual</small></div>
+            <div class="flow-arrow" aria-hidden="true">→</div>
+            <div class="flow-node">Kafka<br><small>KRaft · 9092</small></div>
+            <div class="flow-arrow" aria-hidden="true">→</div>
+            <div class="flow-node">Spark / clients<br><small>через connectors</small></div>
+          </div>
+          <ul class="clean-list">
+            <li>Client listener <code>9092</code>, controller listener <code>9093</code>.</li>
+            <li>Протокол <code>PLAINTEXT</code>.</li>
+            <li>Replication factor системных топиков — 1.</li>
+            <li>Три партиции по умолчанию.</li>
+            <li>Автоматическое создание топиков включено.</li>
+            <li>Данные сохраняются в <code>kafka_data</code>.</li>
+          </ul>
+          <a class="file-link" href="../compose.yml">compose.yml:525–607</a>
+        </article>
+        <article class="panel">
+          <div class="component-head"><span class="service-icon violet">BI</span><div><h3>Apache Superset</h3><small>BI и визуализация</small></div></div>
+          <p class="muted">Образ <code>amancevice/superset:latest</code>, Web UI на порту <code>8088</code>, загрузка примеров включена. Переменные окружения указывают на <code>postgres-db:5432</code> и базу <code>learn_base</code>.</p>
+          <ul class="clean-list">
+            <li>Bind mount <code>./superset/data</code> → <code>/var/lib/superset</code>.</li>
+            <li>Healthcheck с увеличенным стартовым периодом.</li>
+            <li>Перезапуск <code>unless-stopped</code>.</li>
+          </ul>
+          <div class="callout warning mt"><strong>Два варианта metadata storage.</strong> В репозитории также есть <code>superset/data/superset.db</code> (SQLite). Фактический выбор backend зависит от entrypoint конкретной версии образа.</div>
+        </article>
+      </div>
+
+      <div class="grid-3 mt">
+        <article class="card">
+          <h3>Kafka UI</h3>
+          <p class="muted">Web UI на <code>8082</code>, bootstrap server <code>kafka:9092</code>, создание топиков разрешено.</p>
+        </article>
+        <article class="card">
+          <h3>Advertised listener</h3>
+          <p class="muted">Указан только <code>kafka:9092</code>. Конфигурация прежде всего рассчитана на клиентов внутри Docker-сети; внешним клиентам нужен отдельный listener.</p>
+        </article>
+        <article class="card">
+          <h3>Отсутствующие элементы</h3>
+          <p class="muted">Schema Registry и сервис Kafka Connect отсутствуют, хотя в UI указан Connect address <code>kafka:8083</code>.</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="monitoring">
+      <div class="section-heading">
+        <p class="eyebrow">07 / Наблюдаемость</p>
+        <h2>Prometheus, Grafana и exporters</h2>
+        <p>Мониторинг охватывает состояние приложений, хранилищ, Spark, контейнеров и хоста. Alertmanager и правила алертинга не настроены.</p>
+      </div>
+
+      <div class="panel">
+        <div class="flow" aria-label="Поток метрик Airflow">
+          <div class="flow-node">Airflow<br><small>StatsD · 9125</small></div>
+          <div class="flow-arrow" aria-hidden="true">→</div>
+          <div class="flow-node">StatsD Exporter<br><small>HTTP · 9102</small></div>
+          <div class="flow-arrow" aria-hidden="true">→</div>
+          <div class="flow-node">Prometheus → Grafana<br><small>9090 · 3000</small></div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Источник</th><th>Target / path</th><th>Интервал</th></tr></thead>
+            <tbody>
+              <tr><td>Prometheus</td><td><code>localhost:9090</code></td><td>15 с</td></tr>
+              <tr><td>PostgreSQL Exporter</td><td><code>postgres-exporter:9187</code></td><td>30 с</td></tr>
+              <tr><td>Airflow / StatsD</td><td><code>statsd-exporter:9102</code></td><td>30 с</td></tr>
+              <tr><td>Node Exporter</td><td><code>node-exporter:9100</code></td><td>30 с</td></tr>
+              <tr><td>cAdvisor</td><td><code>cadvisor:8080</code></td><td>30 с</td></tr>
+              <tr><td>MinIO</td><td><code>minio:9000/minio/v2/metrics/cluster</code></td><td>15 с</td></tr>
+              <tr><td>Spark Master</td><td><code>spark-master:8080/metrics/prometheus</code></td><td>15 с</td></tr>
+              <tr><td>Spark Workers</td><td><code>spark-worker-{1,2}:8081/metrics/prometheus</code></td><td>15 с</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="grid-3 mt">
+        <article class="card">
+          <div class="component-head"><span class="service-icon amber">PM</span><h3>Prometheus</h3></div>
+          <ul class="clean-list">
+            <li>Retention — 200 часов.</li>
+            <li>TSDB в <code>prometheus_data</code>.</li>
+            <li>Scrape и evaluation — 15 с по умолчанию.</li>
+            <li>Статические targets и lifecycle API.</li>
+          </ul>
+          <a class="file-link" href="../monitoring/prometheus/prometheus.yml">monitoring/prometheus/prometheus.yml</a>
+        </article>
+        <article class="card">
+          <div class="component-head"><span class="service-icon violet">SP</span><h3>Spark metrics</h3></div>
+          <p class="muted"><code>PrometheusServlet</code> публикует метрики JVM, Master, Worker и Application. Отдельные sink настроены для driver и executor.</p>
+          <p class="muted">JMX Exporter подготовлен в репозитории, но его сервис закомментирован.</p>
+          <a class="file-link" href="../spark/conf/metrics.properties">spark/conf/metrics.properties</a>
+        </article>
+        <article class="card">
+          <div class="component-head"><span class="service-icon green">GF</span><h3>Grafana</h3></div>
+          <ul class="clean-list">
+            <li>Prometheus — datasource по умолчанию.</li>
+            <li>Режим доступа — <code>proxy</code>.</li>
+            <li>Dashboards перечитываются каждые 10 с.</li>
+            <li>Разрешено редактирование через UI.</li>
+            <li>Состояние — <code>grafana_data</code>.</li>
+          </ul>
+          <a class="file-link" href="../monitoring/grafana/provisioning/datasources/datasource.yml">datasource.yml</a>
+          <span> · </span>
+          <a class="file-link" href="../monitoring/grafana/provisioning/dashboards/dashboard.yml">dashboard.yml</a>
+        </article>
+      </div>
+      <div class="callout mt"><strong>Host-dependent monitoring:</strong> Node Exporter и cAdvisor используют Linux-oriented mounts — <code>/proc</code>, <code>/sys</code>, <code>/var/lib/docker</code>, <code>/dev/kmsg</code>. Полнота метрик зависит от типа Docker-хоста.</div>
+    </section>
+
+    <section id="deployment">
+      <div class="section-heading">
+        <p class="eyebrow">08 / Развёртывание</p>
+        <h2>Состояние, общие файлы и локальные образы</h2>
+        <p>Долговременные данные вынесены в named volumes, а рабочие каталоги и конфигурации подключаются через bind mounts.</p>
+      </div>
+
+      <div class="deployment-grid">
+        <pre class="tree" aria-label="Архитектурная структура репозитория">etl_pc/
+├── compose.yml
+├── Dockerfile.airflow
+├── Dockerfile.jupyter
+├── Dockerfile.postgres
+├── airflow/
+│   ├── dags/
+│   ├── tasks/
+│   ├── module/
+│   ├── logs/
+│   └── plugins/
+├── spark/
+│   ├── apps/
+│   ├── conf/
+│   └── external-jars/
+├── jupyter/work/
+│   └── datasets/ → /shared_data
+├── monitoring/
+│   ├── prometheus/
+│   ├── grafana/
+│   └── jmx-exporter/
+├── superset/data/
+├── requirements/
+├── images/
+└── doca/overview2.html</pre>
+        <div class="stack">
+          <article class="card">
+            <h3>Именованные volumes</h3>
+            <p class="muted">PostgreSQL, Prometheus, Grafana, MinIO, Kafka, данные и логи ClickHouse, данные и конфигурация MongoDB — всего 9 volumes.</p>
+            <div class="tag-list">
+              <span class="tag">postgres_data</span><span class="tag">prometheus_data</span><span class="tag">grafana_data</span><span class="tag">minio_data</span><span class="tag">kafka_data</span><span class="tag">clickhouse_data</span><span class="tag">clickhouse_logs</span><span class="tag">mongodb_data</span><span class="tag">mongodb_config</span>
+            </div>
+          </article>
+          <article class="card">
+            <h3>Bind mounts и общие данные</h3>
+            <p class="muted">Airflow, Spark и Jupyter совместно используют <code>spark/apps</code>, <code>spark/conf</code>, <code>spark/external-jars</code> и <code>jupyter/work/datasets</code>. Последний каталог доступен как <code>/shared_data</code>. Логи Airflow и данные Superset также находятся на bind mounts.</p>
+          </article>
+          <article class="card">
+            <h3>Локальный кэш образов</h3>
+            <p class="muted">Каталог <code>images</code> содержит TAR-архивы Docker-образов и Spark 3.5.0. Compose не загружает TAR автоматически: требуется предварительный <code>docker load</code>. Для сборки Airflow необходим локальный <code>spark-3.5.0-bin-hadoop3.tgz</code>.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="limits">
+      <div class="section-heading">
+        <p class="eyebrow">09 / Архитектурные границы</p>
+        <h2>Осознанные компромиссы учебного стенда</h2>
+        <p>Конфигурация оптимизирована для наглядности и локальных экспериментов, а не для отказоустойчивой и изолированной production-среды.</p>
+      </div>
+      <div class="notice-grid">
+        <article class="notice critical"><h3>Один хост и одна сеть</h3><p>Все сервисы работают на одном Docker-хосте и находятся в общей bridge-сети без сегментации.</p></article>
+        <article class="notice critical"><h3>Нет высокой доступности</h3><p>Хранилища представлены одиночными экземплярами. Kafka состоит из одного broker/controller, Spark — из одного Master.</p></article>
+        <article class="notice"><h3>Ограниченная масштабируемость Airflow</h3><p>LocalExecutor выполняет задачи внутри Scheduler. Отдельного пула Airflow Workers нет.</p></article>
+        <article class="notice"><h3>Неполный Spark-контур</h3><p>Нет History Server и внешнего Hive Metastore, event logging отключён, Iceberg закомментирован.</p></article>
+        <article class="notice"><h3>Эфемерный Redis</h3><p>AOF отключён, named volume отсутствует. Redis не рассчитан на долговременное хранение.</p></article>
+        <article class="notice critical"><h3>Открытая учебная безопасность</h3><p>MinIO без TLS, Kafka в PLAINTEXT, фиксированные учётные данные записаны прямо в Compose.</p></article>
+        <article class="notice"><h3>Воспроизводимость образов</h3><p>Многие сервисы используют тег <code>latest</code>, поэтому повторная сборка может получить другие версии.</p></article>
+        <article class="notice"><h3>Простое управление зависимостями запуска</h3><p><code>depends_on</code> в основном задаёт порядок запуска без <code>condition: service_healthy</code>.</p></article>
+        <article class="notice"><h3>Нет вспомогательного production-контура</h3><p>Отсутствуют reverse proxy, централизованные секреты, Alertmanager и резервное копирование.</p></article>
+        <article class="notice"><h3>Неактивные сервисы</h3><p>Tabix и JMX Exporter закомментированы. Kafka Producer и Spark metrics setup запускаются только через профили.</p></article>
+      </div>
+      <div class="summary">
+        <div class="summary-mark">ETL</div>
+        <p><strong>Итог:</strong> проект представляет собой модульную однохостовую Data Engineering-экосистему с разделением оркестрации, вычислений, хранения, потокового транспорта, BI и мониторинга. Его сильная сторона — широкий набор интеграций; главные компромиссы — отсутствие отказоустойчивости, сетевой изоляции и production-механизмов безопасности.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container footer-inner">
+      <span>ETL PC · Автономный архитектурный обзор</span>
+      <span>Источники: compose.yml, Dockerfile, requirements и конфигурации сервисов</span>
+      <a class="back-top" href="#top">Наверх ↑</a>
+    </div>
+  </footer>
+
+  <script>
+    const themeButton = document.getElementById('theme-toggle');
+    const progressBar = document.getElementById('progress');
+
+    function updateThemeButton() {
+      const isDark = document.documentElement.dataset.theme === 'dark';
+      themeButton.textContent = isDark ? 'Светлая тема' : 'Тёмная тема';
+      themeButton.setAttribute('aria-pressed', String(isDark));
+    }
+
+    function updateProgress() {
+      const scrollable = document.documentElement.scrollHeight - window.innerHeight;
+      const progress = scrollable > 0 ? (window.scrollY / scrollable) * 100 : 0;
+      progressBar.style.width = Math.min(100, Math.max(0, progress)) + '%';
+    }
+
+    themeButton.addEventListener('click', () => {
+      const nextTheme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+      document.documentElement.dataset.theme = nextTheme;
+      try {
+        localStorage.setItem('etl-overview2-theme', nextTheme);
+      } catch (error) {
+      }
+      updateThemeButton();
+    });
+
+    window.addEventListener('scroll', updateProgress, { passive: true });
+    window.addEventListener('resize', updateProgress);
+    updateThemeButton();
+    updateProgress();
+  </script>
+</body>
+</html>
