@@ -1,0 +1,1502 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Автономный наглядный обзор архитектуры локального ETL PC: Airflow, Spark, MinIO, PostgreSQL, Kafka, Superset и мониторинг.">
+  <title>ETL PC — архитектура проекта</title>
+  <script>
+    try {
+      const savedTheme = localStorage.getItem('etl-overview-theme');
+      const preferredTheme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      document.documentElement.dataset.theme = savedTheme || preferredTheme;
+    } catch (error) {
+      document.documentElement.dataset.theme = 'light';
+    }
+  </script>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f4f7fb;
+      --bg-accent: rgba(39, 110, 241, 0.09);
+      --surface: rgba(255, 255, 255, 0.9);
+      --surface-solid: #ffffff;
+      --surface-soft: #edf2f8;
+      --text: #172033;
+      --muted: #607089;
+      --line: #d9e2ee;
+      --primary: #276ef1;
+      --primary-soft: #e8f0ff;
+      --cyan: #087f8c;
+      --cyan-soft: #e1f5f5;
+      --violet: #7556d8;
+      --violet-soft: #eee9ff;
+      --green: #18794e;
+      --green-soft: #e4f5eb;
+      --amber: #9a5b07;
+      --amber-soft: #fff3d9;
+      --red: #b33a48;
+      --red-soft: #ffeaed;
+      --shadow: 0 16px 45px rgba(28, 45, 74, 0.08);
+      --code-bg: #152036;
+      --code-text: #dce8ff;
+    }
+
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --bg: #0c1220;
+      --bg-accent: rgba(75, 137, 255, 0.12);
+      --surface: rgba(20, 29, 47, 0.9);
+      --surface-solid: #141d2f;
+      --surface-soft: #1c2940;
+      --text: #e8eef8;
+      --muted: #9baac0;
+      --line: #2b3a52;
+      --primary: #73a5ff;
+      --primary-soft: #192e50;
+      --cyan: #65d5db;
+      --cyan-soft: #15363e;
+      --violet: #b7a0ff;
+      --violet-soft: #2b2548;
+      --green: #72d9a3;
+      --green-soft: #173b2d;
+      --amber: #f1bd68;
+      --amber-soft: #3e301b;
+      --red: #ff9ca8;
+      --red-soft: #42232c;
+      --shadow: 0 18px 50px rgba(0, 0, 0, 0.22);
+      --code-bg: #080e19;
+      --code-text: #dce8ff;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+    }
+
+    body {
+      margin: 0;
+      background:
+        radial-gradient(circle at 12% 2%, var(--bg-accent), transparent 28rem),
+        radial-gradient(circle at 92% 20%, var(--bg-accent), transparent 25rem),
+        var(--bg);
+      color: var(--text);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+      font-size: 16px;
+      line-height: 1.6;
+    }
+
+    a {
+      color: var(--primary);
+      text-decoration: none;
+    }
+
+    a:hover {
+      text-decoration: underline;
+    }
+
+    button,
+    a {
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    button:focus-visible,
+    a:focus-visible {
+      outline: 3px solid var(--primary);
+      outline-offset: 3px;
+    }
+
+    .container {
+      width: min(1220px, calc(100% - 40px));
+      margin: 0 auto;
+    }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      border-bottom: 1px solid var(--line);
+      background: var(--surface);
+      backdrop-filter: blur(16px);
+    }
+
+    .topbar-inner {
+      display: flex;
+      min-height: 68px;
+      align-items: center;
+      gap: 24px;
+    }
+
+    .brand {
+      display: flex;
+      flex: 0 0 auto;
+      align-items: center;
+      gap: 10px;
+      color: var(--text);
+      font-weight: 800;
+      letter-spacing: -0.02em;
+    }
+
+    .brand:hover {
+      text-decoration: none;
+    }
+
+    .brand-mark {
+      display: grid;
+      width: 34px;
+      height: 34px;
+      place-items: center;
+      border-radius: 10px;
+      background: var(--primary);
+      color: var(--surface-solid);
+      font-size: 12px;
+      letter-spacing: 0.04em;
+    }
+
+    .nav {
+      display: flex;
+      flex: 1;
+      gap: 18px;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+
+    .nav::-webkit-scrollbar {
+      display: none;
+    }
+
+    .nav a {
+      flex: 0 0 auto;
+      color: var(--muted);
+      font-size: 13px;
+      font-weight: 650;
+    }
+
+    .theme-toggle {
+      flex: 0 0 auto;
+      padding: 8px 12px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: var(--surface-solid);
+      color: var(--text);
+      cursor: pointer;
+      font: inherit;
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    .hero {
+      display: grid;
+      grid-template-columns: minmax(0, 1.65fr) minmax(280px, 0.75fr);
+      gap: 44px;
+      align-items: center;
+      padding: 76px 0 42px;
+    }
+
+    .eyebrow {
+      margin: 0 0 12px;
+      color: var(--primary);
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+    }
+
+    h1,
+    h2,
+    h3,
+    p {
+      margin-top: 0;
+    }
+
+    h1 {
+      max-width: 800px;
+      margin-bottom: 20px;
+      font-size: clamp(38px, 5.2vw, 68px);
+      line-height: 1.04;
+      letter-spacing: -0.055em;
+    }
+
+    h1 span {
+      color: var(--primary);
+    }
+
+    h2 {
+      margin-bottom: 12px;
+      font-size: clamp(27px, 3vw, 38px);
+      line-height: 1.15;
+      letter-spacing: -0.035em;
+    }
+
+    h3 {
+      margin-bottom: 8px;
+      font-size: 18px;
+      line-height: 1.3;
+      letter-spacing: -0.015em;
+    }
+
+    .lead {
+      max-width: 740px;
+      margin-bottom: 24px;
+      color: var(--muted);
+      font-size: 18px;
+    }
+
+    .badges {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .badge,
+    .tag {
+      display: inline-flex;
+      align-items: center;
+      border-radius: 999px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    .badge {
+      padding: 6px 11px;
+      border: 1px solid var(--line);
+      background: var(--surface);
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    .hero-card {
+      position: relative;
+      overflow: hidden;
+      padding: 26px;
+      border: 1px solid var(--line);
+      border-radius: 22px;
+      background: var(--surface-solid);
+      box-shadow: var(--shadow);
+    }
+
+    .hero-card::before {
+      position: absolute;
+      top: 0;
+      right: 0;
+      left: 0;
+      height: 4px;
+      background: linear-gradient(90deg, var(--primary), var(--cyan), var(--violet));
+      content: "";
+    }
+
+    .status-line {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      margin-bottom: 20px;
+      color: var(--green);
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--green);
+      box-shadow: 0 0 0 5px var(--green-soft);
+    }
+
+    .hero-card dl {
+      margin: 0;
+    }
+
+    .hero-card dt {
+      margin-top: 14px;
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    .hero-card dd {
+      margin: 2px 0 0;
+      font-size: 14px;
+      font-weight: 700;
+    }
+
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 14px;
+      padding-bottom: 28px;
+    }
+
+    .metric {
+      padding: 20px 22px;
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      background: var(--surface);
+    }
+
+    .metric strong {
+      display: block;
+      margin-bottom: 2px;
+      color: var(--primary);
+      font-size: 30px;
+      line-height: 1.2;
+      letter-spacing: -0.04em;
+    }
+
+    .metric span {
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    section {
+      padding: 54px 0;
+      scroll-margin-top: 76px;
+    }
+
+    .section-heading {
+      max-width: 790px;
+      margin-bottom: 28px;
+    }
+
+    .section-heading p {
+      margin-bottom: 0;
+      color: var(--muted);
+    }
+
+    .panel {
+      border: 1px solid var(--line);
+      border-radius: 20px;
+      background: var(--surface-solid);
+      box-shadow: var(--shadow);
+    }
+
+    .architecture {
+      padding: 30px;
+    }
+
+    .map-row {
+      display: grid;
+      grid-template-columns: 1fr 42px 1fr 42px 1fr 42px 1fr 42px 1fr;
+      align-items: stretch;
+    }
+
+    .map-node {
+      display: flex;
+      min-width: 0;
+      flex-direction: column;
+      justify-content: center;
+      padding: 20px 16px;
+      border: 1px solid var(--line);
+      border-top: 3px solid var(--primary);
+      border-radius: 14px;
+      background: var(--surface-soft);
+      text-align: center;
+    }
+
+    .map-node.cyan {
+      border-top-color: var(--cyan);
+    }
+
+    .map-node.violet {
+      border-top-color: var(--violet);
+    }
+
+    .map-node.green {
+      border-top-color: var(--green);
+    }
+
+    .map-node.amber {
+      border-top-color: var(--amber);
+    }
+
+    .map-node small {
+      display: block;
+      margin-bottom: 8px;
+      color: var(--muted);
+      font-size: 10px;
+      font-weight: 800;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+    }
+
+    .map-node strong {
+      display: block;
+      font-size: 15px;
+      line-height: 1.4;
+    }
+
+    .map-node span {
+      display: block;
+      margin-top: 7px;
+      color: var(--muted);
+      font-size: 12px;
+      line-height: 1.5;
+    }
+
+    .map-arrow {
+      display: grid;
+      place-items: center;
+      color: var(--primary);
+      font-size: 24px;
+      font-weight: 700;
+    }
+
+    .caption {
+      margin: 20px 0 0;
+      color: var(--muted);
+      font-size: 13px;
+      text-align: center;
+    }
+
+    .component-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    .component {
+      padding: 22px;
+      border: 1px solid var(--line);
+      border-radius: 17px;
+      background: var(--surface-solid);
+    }
+
+    .component-head {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 13px;
+    }
+
+    .service-icon {
+      display: grid;
+      width: 42px;
+      height: 42px;
+      flex: 0 0 auto;
+      place-items: center;
+      border-radius: 12px;
+      background: var(--primary-soft);
+      color: var(--primary);
+      font-size: 12px;
+      font-weight: 850;
+      letter-spacing: 0.03em;
+    }
+
+    .service-icon.cyan {
+      background: var(--cyan-soft);
+      color: var(--cyan);
+    }
+
+    .service-icon.violet {
+      background: var(--violet-soft);
+      color: var(--violet);
+    }
+
+    .service-icon.green {
+      background: var(--green-soft);
+      color: var(--green);
+    }
+
+    .service-icon.amber {
+      background: var(--amber-soft);
+      color: var(--amber);
+    }
+
+    .component h3 {
+      margin: 0;
+    }
+
+    .component p {
+      min-height: 72px;
+      margin-bottom: 16px;
+      color: var(--muted);
+      font-size: 14px;
+    }
+
+    .file-link {
+      display: inline-block;
+      max-width: 100%;
+      overflow-wrap: anywhere;
+      font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+      font-size: 11px;
+      font-weight: 650;
+    }
+
+    .flow-panel {
+      padding: 30px;
+    }
+
+    .pipeline {
+      display: grid;
+      grid-template-columns: 1fr 32px 1fr 32px 1fr 32px 1fr 32px 1fr 32px 1fr;
+      align-items: center;
+      margin: 10px 0 28px;
+    }
+
+    .pipeline-stage {
+      min-height: 128px;
+      padding: 17px 12px;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      background: var(--surface-soft);
+      text-align: center;
+    }
+
+    .pipeline-stage .stage-label {
+      display: block;
+      margin-bottom: 10px;
+      color: var(--primary);
+      font-size: 10px;
+      font-weight: 850;
+      letter-spacing: 0.09em;
+      text-transform: uppercase;
+    }
+
+    .pipeline-stage strong {
+      display: block;
+      font-size: 14px;
+      line-height: 1.35;
+    }
+
+    .pipeline-stage small {
+      display: block;
+      margin-top: 8px;
+      color: var(--muted);
+      font-size: 11px;
+      line-height: 1.45;
+    }
+
+    .stream-pipeline {
+      grid-template-columns: 1fr 42px 1fr 42px 1fr 42px 1fr;
+    }
+
+    .pipeline-arrow {
+      color: var(--primary);
+      font-size: 21px;
+      text-align: center;
+    }
+
+    .steps {
+      display: grid;
+      gap: 0;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+
+    .step {
+      position: relative;
+      display: grid;
+      grid-template-columns: 48px minmax(0, 1fr);
+      gap: 16px;
+      padding-bottom: 24px;
+    }
+
+    .step:last-child {
+      padding-bottom: 0;
+    }
+
+    .step:not(:last-child)::before {
+      position: absolute;
+      top: 38px;
+      bottom: 0;
+      left: 19px;
+      width: 2px;
+      background: var(--line);
+      content: "";
+    }
+
+    .step-number {
+      position: relative;
+      z-index: 1;
+      display: grid;
+      width: 40px;
+      height: 40px;
+      place-items: center;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: var(--primary-soft);
+      color: var(--primary);
+      font-size: 13px;
+      font-weight: 850;
+    }
+
+    .step-content {
+      padding: 4px 0 0;
+    }
+
+    .step-content h3 {
+      margin-bottom: 5px;
+      font-size: 16px;
+    }
+
+    .step-content p {
+      margin-bottom: 7px;
+      color: var(--muted);
+      font-size: 14px;
+    }
+
+    code {
+      padding: 2px 6px;
+      border-radius: 5px;
+      background: var(--surface-soft);
+      color: var(--text);
+      font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+      font-size: 0.88em;
+      overflow-wrap: anywhere;
+    }
+
+    .split {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 18px;
+    }
+
+    .info-card {
+      padding: 24px;
+      border: 1px solid var(--line);
+      border-radius: 17px;
+      background: var(--surface-solid);
+    }
+
+    .info-card p:last-child {
+      margin-bottom: 0;
+    }
+
+    .info-card p {
+      color: var(--muted);
+      font-size: 14px;
+    }
+
+    .tag-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 14px;
+    }
+
+    .tag {
+      padding: 5px 9px;
+      background: var(--surface-soft);
+      color: var(--muted);
+      font-size: 11px;
+    }
+
+    .table-wrap {
+      overflow-x: auto;
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      background: var(--surface-solid);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 14px;
+    }
+
+    th,
+    td {
+      padding: 16px 18px;
+      border-bottom: 1px solid var(--line);
+      text-align: left;
+      vertical-align: top;
+    }
+
+    th {
+      background: var(--surface-soft);
+      color: var(--muted);
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+
+    tr:last-child td {
+      border-bottom: 0;
+    }
+
+    td:first-child {
+      color: var(--text);
+      font-weight: 750;
+      white-space: nowrap;
+    }
+
+    td:nth-child(2) {
+      min-width: 220px;
+    }
+
+    td:last-child {
+      min-width: 240px;
+      color: var(--muted);
+    }
+
+    .monitor-grid {
+      display: grid;
+      grid-template-columns: 1.05fr 0.95fr;
+      gap: 18px;
+    }
+
+    .monitor-flow {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin: 20px 0;
+    }
+
+    .monitor-node {
+      flex: 1;
+      padding: 14px 10px;
+      border-radius: 12px;
+      background: var(--surface-soft);
+      font-size: 13px;
+      font-weight: 750;
+      text-align: center;
+    }
+
+    .monitor-arrow {
+      color: var(--primary);
+      font-weight: 800;
+    }
+
+    .structure-grid {
+      display: grid;
+      grid-template-columns: 0.9fr 1.1fr;
+      gap: 18px;
+    }
+
+    .tree {
+      min-height: 100%;
+      margin: 0;
+      padding: 26px;
+      overflow-x: auto;
+      border-radius: 18px;
+      background: var(--code-bg);
+      color: var(--code-text);
+      font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+      font-size: 13px;
+      line-height: 1.8;
+    }
+
+    .folder-list {
+      display: grid;
+      gap: 12px;
+    }
+
+    .folder {
+      padding: 16px 18px;
+      border: 1px solid var(--line);
+      border-radius: 13px;
+      background: var(--surface-solid);
+    }
+
+    .folder strong {
+      display: block;
+      margin-bottom: 3px;
+      font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+      font-size: 13px;
+    }
+
+    .folder span {
+      display: block;
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    .notice-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+    }
+
+    .notice {
+      padding: 22px;
+      border: 1px solid var(--line);
+      border-left: 4px solid var(--amber);
+      border-radius: 14px;
+      background: var(--surface-solid);
+    }
+
+    .notice.critical {
+      border-left-color: var(--red);
+    }
+
+    .notice h3 {
+      font-size: 16px;
+    }
+
+    .notice p {
+      margin-bottom: 8px;
+      color: var(--muted);
+      font-size: 14px;
+    }
+
+    .notice .file-link:last-child {
+      margin-bottom: 0;
+    }
+
+    .summary {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: 20px;
+      align-items: center;
+      margin-top: 24px;
+      padding: 26px;
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      background: var(--primary-soft);
+    }
+
+    .summary-mark {
+      display: grid;
+      width: 52px;
+      height: 52px;
+      place-items: center;
+      border-radius: 15px;
+      background: var(--primary);
+      color: var(--surface-solid);
+      font-weight: 850;
+    }
+
+    .summary p {
+      margin: 0;
+      color: var(--text);
+      font-size: 15px;
+    }
+
+    footer {
+      margin-top: 36px;
+      padding: 30px 0 44px;
+      border-top: 1px solid var(--line);
+      color: var(--muted);
+      font-size: 12px;
+    }
+
+    .footer-inner {
+      display: flex;
+      justify-content: space-between;
+      gap: 20px;
+    }
+
+    @media (max-width: 1080px) {
+      .nav {
+        display: none;
+      }
+
+      .theme-toggle {
+        margin-left: auto;
+      }
+
+      .map-row,
+      .pipeline {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 14px;
+      }
+
+      .map-row .map-arrow,
+      .pipeline .pipeline-arrow {
+        display: none;
+      }
+
+      .stream-pipeline {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+      }
+
+      .component-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+
+    @media (max-width: 800px) {
+      .hero {
+        grid-template-columns: 1fr;
+        gap: 26px;
+        padding-top: 48px;
+      }
+
+      .hero-card {
+        max-width: none;
+      }
+
+      .metrics {
+        grid-template-columns: 1fr 1fr;
+      }
+
+      .map-row,
+      .pipeline {
+        grid-template-columns: 1fr;
+      }
+
+      .map-row > *,
+      .pipeline > * {
+        grid-column: 1 !important;
+        grid-row: auto !important;
+      }
+
+      .map-row .map-arrow,
+      .pipeline .pipeline-arrow {
+        display: grid;
+        min-height: 26px;
+        transform: rotate(90deg);
+      }
+
+      .map-node,
+      .pipeline-stage {
+        min-height: auto;
+      }
+
+      .split,
+      .monitor-grid,
+      .structure-grid,
+      .notice-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    @media (max-width: 560px) {
+      .container {
+        width: min(100% - 24px, 1220px);
+      }
+
+      .topbar-inner {
+        min-height: 60px;
+      }
+
+      .brand-text {
+        display: none;
+      }
+
+      h1 {
+        font-size: 39px;
+      }
+
+      .lead {
+        font-size: 16px;
+      }
+
+      .metrics,
+      .component-grid {
+        grid-template-columns: 1fr;
+      }
+
+      section {
+        padding: 40px 0;
+      }
+
+      .architecture,
+      .flow-panel {
+        padding: 18px;
+      }
+
+      .component p {
+        min-height: auto;
+      }
+
+      .step {
+        grid-template-columns: 40px minmax(0, 1fr);
+        gap: 12px;
+      }
+
+      .step-number {
+        width: 36px;
+        height: 36px;
+      }
+
+      .step:not(:last-child)::before {
+        top: 34px;
+        left: 17px;
+      }
+
+      th,
+      td {
+        padding: 13px;
+      }
+
+      .summary {
+        grid-template-columns: 1fr;
+      }
+
+      .footer-inner {
+        flex-direction: column;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html {
+        scroll-behavior: auto;
+      }
+    }
+
+    @media print {
+      .topbar,
+      .theme-toggle {
+        display: none;
+      }
+
+      body {
+        background: #ffffff;
+        color: #172033;
+      }
+
+      .container {
+        width: 100%;
+      }
+
+      .hero {
+        padding-top: 24px;
+      }
+
+      .panel,
+      .hero-card {
+        box-shadow: none;
+      }
+
+      section {
+        break-inside: avoid;
+        padding: 26px 0;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a class="brand" href="#top" aria-label="К началу страницы">
+        <span class="brand-mark">ETL</span>
+        <span class="brand-text">ETL PC / Architecture</span>
+      </a>
+      <nav class="nav" aria-label="Навигация по документу">
+        <a href="#architecture">Обзор</a>
+        <a href="#components">Компоненты</a>
+        <a href="#batch">NYC Taxi</a>
+        <a href="#streaming">Kafka</a>
+        <a href="#data">Данные</a>
+        <a href="#monitoring">Мониторинг</a>
+        <a href="#repository">Репозиторий</a>
+        <a href="#notes">Нюансы</a>
+      </nav>
+      <button class="theme-toggle" id="theme-toggle" type="button" aria-label="Переключить цветовую тему">Тема</button>
+    </div>
+  </header>
+
+  <main id="top" class="container">
+    <div class="hero">
+      <div>
+        <p class="eyebrow">Data Engineering / Локальный стенд</p>
+        <h1>Архитектура <span>ETL PC</span></h1>
+        <p class="lead">Наглядная карта учебной платформы: от загрузки сырых данных до Spark-обработки, аналитических таблиц, потоковых событий и мониторинга.</p>
+        <div class="badges" aria-label="Основные технологии">
+          <span class="badge">Airflow 2.7.1</span>
+          <span class="badge">Spark 3.5.0</span>
+          <span class="badge">PostgreSQL 17 + pgvector</span>
+          <span class="badge">Kafka KRaft</span>
+          <span class="badge">Docker Compose</span>
+        </div>
+      </div>
+      <aside class="hero-card" aria-label="Сведения о документе">
+        <div class="status-line"><span class="status-dot"></span>Статический обзор</div>
+        <dl>
+          <dt>Основание</dt>
+          <dd>compose.yml, конфигурации и исходный код</dd>
+          <dt>Основные сценарии</dt>
+          <dd>NYC Taxi Batch + Kafka Streaming</dd>
+          <dt>Тип развёртывания</dt>
+          <dd>Локальная учебная среда</dd>
+          <dt>Главный файл</dt>
+          <dd><a class="file-link" href="../compose.yml">compose.yml</a></dd>
+        </dl>
+      </aside>
+    </div>
+
+    <div class="metrics" aria-label="Ключевые показатели архитектуры">
+      <div class="metric"><strong>2</strong><span>независимых ETL-контура</span></div>
+      <div class="metric"><strong>3</strong><span>базы в одном PostgreSQL</span></div>
+      <div class="metric"><strong>2</strong><span>Spark Worker + один Master</span></div>
+      <div class="metric"><strong>1</strong><span>общая Docker bridge-сеть</span></div>
+    </div>
+
+    <section id="architecture">
+      <div class="section-heading">
+        <p class="eyebrow">01 / Системная карта</p>
+        <h2>Как платформа устроена целиком</h2>
+        <p>Источники и интерактивные сценарии слева, вычисления и хранение в центре, аналитика и наблюдаемость справа. Два ETL-потока детализированы ниже отдельно.</p>
+      </div>
+      <div class="panel architecture">
+        <div class="map-row" aria-label="Общая схема архитектуры">
+          <div class="map-node">
+            <small>Источники</small>
+            <strong>NYC Taxi<br>Kafka Producer<br>Jupyter</strong>
+            <span>Файлы, события и интерактивные эксперименты</span>
+          </div>
+          <div class="map-arrow" aria-hidden="true">→</div>
+          <div class="map-node cyan">
+            <small>Ввод и управление</small>
+            <strong>Airflow<br>Kafka</strong>
+            <span>Batch-оркестрация и потоковый транспорт</span>
+          </div>
+          <div class="map-arrow" aria-hidden="true">→</div>
+          <div class="map-node violet">
+            <small>Вычисления</small>
+            <strong>Spark Master<br>2 × Worker</strong>
+            <span>Batch, Structured Streaming и SQL</span>
+          </div>
+          <div class="map-arrow" aria-hidden="true">→</div>
+          <div class="map-node green">
+            <small>Хранение</small>
+            <strong>MinIO<br>PostgreSQL</strong>
+            <span>Bronze / Silver и аналитические таблицы</span>
+          </div>
+          <div class="map-arrow" aria-hidden="true">→</div>
+          <div class="map-node amber">
+            <small>Использование</small>
+            <strong>Superset<br>Grafana<br>Jupyter</strong>
+            <span>BI, метрики и исследование данных</span>
+          </div>
+        </div>
+        <p class="caption">Дополнительные ClickHouse, MongoDB и Redis подключены к общей сети и предназначены прежде всего для обучения и работы из ноутбуков.</p>
+      </div>
+    </section>
+
+    <section id="components">
+      <div class="section-heading">
+        <p class="eyebrow">02 / Состав</p>
+        <h2>Компоненты и их ответственность</h2>
+        <p>Каждый сервис решает отдельную задачу. Общие каталоги и сеть связывают их в единую среду разработки.</p>
+      </div>
+      <div class="component-grid">
+        <article class="component">
+          <div class="component-head"><span class="service-icon">AF</span><h3>Airflow</h3></div>
+          <p>Scheduler исполняет DAG-и через LocalExecutor, Webserver предоставляет UI, а airflow-init подготавливает метаданные и администратора.</p>
+          <a class="file-link" href="../compose.yml">compose.yml:76–206</a>
+        </article>
+        <article class="component">
+          <div class="component-head"><span class="service-icon violet">SP</span><h3>Spark</h3></div>
+          <p>Master принимает приложения, два Worker выполняют вычисления. Общая конфигурация задаёт ресурсы, адаптивный SQL и доступ к MinIO.</p>
+          <a class="file-link" href="../spark/conf/spark-defaults.conf">spark/conf/spark-defaults.conf</a>
+        </article>
+        <article class="component">
+          <div class="component-head"><span class="service-icon green">S3</span><h3>MinIO</h3></div>
+          <p>S3-совместимое объектное хранилище для Bronze и Silver, Parquet-файлов, справочников потокового pipeline и экспериментов Iceberg.</p>
+          <a class="file-link" href="../spark/conf/core-site.xml">spark/conf/core-site.xml</a>
+        </article>
+        <article class="component">
+          <div class="component-head"><span class="service-icon green">PG</span><h3>PostgreSQL</h3></div>
+          <p>Хранит метаданные Airflow, учебные и аналитические данные, справочники и векторы. Инициализация создаёт три базы и pgvector.</p>
+          <a class="file-link" href="../postgres/init/01-create-databases.sh">postgres/init/01-create-databases.sh</a>
+        </article>
+        <article class="component">
+          <div class="component-head"><span class="service-icon cyan">K</span><h3>Kafka</h3></div>
+          <p>Один брокер в KRaft-режиме без ZooKeeper. Kafka UI показывает топики, а отдельный producer генерирует учебные события.</p>
+          <a class="file-link" href="../compose.yml">compose.yml:525–607</a>
+        </article>
+        <article class="component">
+          <div class="component-head"><span class="service-icon violet">JL</span><h3>JupyterLab</h3></div>
+          <p>Интерактивная точка входа для Spark, SQL, ML и проверки коннекторов. Работает на базе того же Spark 3.5.0.</p>
+          <a class="file-link" href="../Dockerfile.jupyter">Dockerfile.jupyter</a>
+        </article>
+        <article class="component">
+          <div class="component-head"><span class="service-icon amber">BI</span><h3>Superset</h3></div>
+          <p>Слой бизнес-визуализации поверх PostgreSQL learn_base. Первичная инициализация выполняется вручную после запуска.</p>
+          <a class="file-link" href="../compose.yml">compose.yml:282–308</a>
+        </article>
+        <article class="component">
+          <div class="component-head"><span class="service-icon cyan">DB</span><h3>Дополнительные БД</h3></div>
+          <p>ClickHouse для аналитических запросов, MongoDB для документов, Redis для key-value сценариев. В основной DAG они не входят.</p>
+          <a class="file-link" href="../compose.yml">compose.yml:611–735</a>
+        </article>
+        <article class="component">
+          <div class="component-head"><span class="service-icon amber">PM</span><h3>Наблюдаемость</h3></div>
+          <p>Prometheus собирает метрики инфраструктуры и приложений, Grafana визуализирует их, exporters предоставляют endpoints.</p>
+          <a class="file-link" href="../monitoring/prometheus/prometheus.yml">monitoring/prometheus/prometheus.yml</a>
+        </article>
+      </div>
+    </section>
+
+    <section id="batch">
+      <div class="section-heading">
+        <p class="eyebrow">03 / Batch ETL</p>
+        <h2>NYC Taxi: от CloudFront до аналитики</h2>
+        <p>Основной DAG запускается ежемесячно. Два первых задания работают параллельно, затем загрузка и три Spark-этапа выполняются последовательно.</p>
+      </div>
+      <div class="panel flow-panel">
+        <div class="pipeline" aria-label="Схема пакетного pipeline NYC Taxi">
+          <div class="pipeline-stage"><span class="stage-label">Источник</span><strong>CloudFront</strong><small>Публичные Parquet-файлы NYC Taxi</small></div>
+          <div class="pipeline-arrow" aria-hidden="true">→</div>
+          <div class="pipeline-stage"><span class="stage-label">Загрузка</span><strong>Airflow</strong><small>Сверка списков и скачивание недостающих файлов</small></div>
+          <div class="pipeline-arrow" aria-hidden="true">→</div>
+          <div class="pipeline-stage"><span class="stage-label">Raw</span><strong>MinIO Bronze</strong><small>bronze/nyc-taxi-data</small></div>
+          <div class="pipeline-arrow" aria-hidden="true">→</div>
+          <div class="pipeline-stage"><span class="stage-label">Transform</span><strong>Spark</strong><small>Нормализация, очистка, обогащение и агрегация</small></div>
+          <div class="pipeline-arrow" aria-hidden="true">→</div>
+          <div class="pipeline-stage"><span class="stage-label">Curated</span><strong>MinIO Silver</strong><small>norm → eda</small></div>
+          <div class="pipeline-arrow" aria-hidden="true">→</div>
+          <div class="pipeline-stage"><span class="stage-label">Analytics</span><strong>PostgreSQL</strong><small>nyc_taxi_agg_table → Superset</small></div>
+        </div>
+        <ol class="steps">
+          <li class="step">
+            <span class="step-number">01</span>
+            <div class="step-content">
+              <h3>Найти удалённые и локальные файлы</h3>
+              <p>Один PythonOperator проверяет доступность месячных срезов в источнике, второй читает список объектов MinIO.</p>
+              <a class="file-link" href="../airflow/dags/nyc_taxi_data_pipeline.py">airflow/dags/nyc_taxi_data_pipeline.py:54–83</a>
+            </div>
+          </li>
+          <li class="step">
+            <span class="step-number">02</span>
+            <div class="step-content">
+              <h3>Загрузить только недостающие данные в Bronze</h3>
+              <p>Функция вычисляет разницу множеств, создаёт bucket при необходимости и загружает Parquet в <code>bronze/nyc-taxi-data</code>.</p>
+              <a class="file-link" href="../airflow/tasks/nyc_taxi/nyc_download.py">airflow/tasks/nyc_taxi/nyc_download.py:107–236</a>
+            </div>
+          </li>
+          <li class="step">
+            <span class="step-number">03</span>
+            <div class="step-content">
+              <h3>Нормализовать Bronze → Silver</h3>
+              <p>Spark приводит имена и типы полей, заполняет числовые значения и сохраняет новые месячные срезы в <code>silver/nyc-taxi-data-norm</code>.</p>
+              <a class="file-link" href="../spark/apps/nyc_taxi_bronze_to_silver_norm.py">spark/apps/nyc_taxi_bronze_to_silver_norm.py:93–152, 249–256</a>
+            </div>
+          </li>
+          <li class="step">
+            <span class="step-number">04</span>
+            <div class="step-content">
+              <h3>Очистить и обогатить поездки</h3>
+              <p>Рассчитываются длительность, скорость, время суток и признаки чаевых. JDBC JOIN добавляет справочники из PostgreSQL; результат попадает в <code>silver/nyc-taxi-data-eda</code>.</p>
+              <a class="file-link" href="../spark/apps/nyc_taxi_silver_norm_to_eda.py">spark/apps/nyc_taxi_silver_norm_to_eda.py:90–279, 353–360</a>
+            </div>
+          </li>
+          <li class="step">
+            <span class="step-number">05</span>
+            <div class="step-content">
+              <h3>Агрегировать и опубликовать результат</h3>
+              <p>Spark группирует поездки по времени и зонам, рассчитывает выручку, скорость и другие показатели, затем перезаписывает <code>nyc_taxi.nyc_taxi_agg_table</code> в learn_base.</p>
+              <a class="file-link" href="../spark/apps/nyc_taxi_agg_write_to_postgre.py">spark/apps/nyc_taxi_agg_write_to_postgre.py:31–122</a>
+            </div>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <section id="streaming">
+      <div class="section-heading">
+        <p class="eyebrow">04 / Streaming ETL</p>
+        <h2>Kafka: события с обогащением каждые 10 секунд</h2>
+        <p>Отдельный потоковый сценарий не входит в основной Airflow DAG. Producer запускается вручную через Docker Compose profile.</p>
+      </div>
+      <div class="panel flow-panel">
+        <div class="pipeline stream-pipeline" aria-label="Схема потокового pipeline Kafka">
+          <div class="pipeline-stage"><span class="stage-label">Генерация</span><strong>Producer</strong><small>5 JSON-сообщений в секунду</small></div>
+          <div class="pipeline-arrow" aria-hidden="true">→</div>
+          <div class="pipeline-stage"><span class="stage-label">Транспорт</span><strong>Kafka</strong><small>Топик user-events</small></div>
+          <div class="pipeline-arrow" aria-hidden="true">→</div>
+          <div class="pipeline-stage"><span class="stage-label">Обработка</span><strong>Spark Streaming</strong><small>JSON + JOIN со справочниками MinIO</small></div>
+          <div class="pipeline-arrow" aria-hidden="true">→</div>
+          <div class="pipeline-stage"><span class="stage-label">Назначение</span><strong>PostgreSQL</strong><small>kafka_farm.user_events</small></div>
+        </div>
+        <div class="split">
+          <article class="info-card">
+            <h3>Входные события</h3>
+            <p>Producer отправляет случайные идентификаторы, дату, имя пользователя, событие, группу и значение. Адрес брокера — <code>kafka:9092</code>.</p>
+            <a class="file-link" href="../kafka/producer/producer.py">kafka/producer/producer.py:16–60</a>
+            <div class="tag-list"><span class="tag">profile: manual</span><span class="tag">acks=all</span><span class="tag">JSON</span></div>
+          </article>
+          <article class="info-card">
+            <h3>Structured Streaming</h3>
+            <p>Spark читает только новые offsets, загружает справочники из <code>s3a://library/kafka-enrich</code> и пишет микробатчи в learn_base.</p>
+            <a class="file-link" href="../spark/apps/kafka_enrich/stream_enrich_to_postgres.py">spark/apps/kafka_enrich/stream_enrich_to_postgres.py:32–184</a>
+            <div class="tag-list"><span class="tag">startingOffsets=latest</span><span class="tag">trigger=10 s</span><span class="tag">foreachBatch</span></div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="data">
+      <div class="section-heading">
+        <p class="eyebrow">05 / Данные</p>
+        <h2>Хранилища и их роли</h2>
+        <p>PostgreSQL совмещает служебные и учебные задачи, а MinIO образует файловые слои ETL. Остальные системы расширяют стенд для практики.</p>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Хранилище</th><th>Область / путь</th><th>Назначение</th></tr></thead>
+          <tbody>
+            <tr><td>PostgreSQL</td><td><code>airflow</code></td><td>Метаданные DAG-ов, запусков, пользователей и Connections Airflow.</td></tr>
+            <tr><td>PostgreSQL</td><td><code>learn_base</code></td><td>Справочники NYC Taxi, агрегаты, результат Kafka Streaming и backend Superset.</td></tr>
+            <tr><td>PostgreSQL</td><td><code>vector_db</code></td><td>pgvector и тестовая таблица embeddings размерности 1536.</td></tr>
+            <tr><td>MinIO</td><td><code>bronze/nyc-taxi-data</code></td><td>Исходные Parquet-файлы, загруженные из публичного источника.</td></tr>
+            <tr><td>MinIO</td><td><code>silver/nyc-taxi-data-*</code></td><td>Нормализованные и обогащённые месячные срезы.</td></tr>
+            <tr><td>MinIO</td><td><code>library/kafka-enrich</code></td><td>Parquet-справочники событий и групп для потокового JOIN.</td></tr>
+            <tr><td>ClickHouse</td><td><code>default</code></td><td>Отдельная аналитическая СУБД для экспериментов и JDBC-примеров.</td></tr>
+            <tr><td>MongoDB / Redis</td><td>Внутренние сервисы сети</td><td>Документные и key-value сценарии из ноутбуков; вне основного DAG.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="split" style="margin-top: 18px;">
+        <article class="info-card">
+          <h3>Общие файлы и datasets</h3>
+          <p><code>spark/apps</code> доступен Airflow, Spark и Jupyter. Каталог <code>jupyter/work/datasets</code> монтируется как <code>/shared_data</code> в эти же подсистемы.</p>
+          <a class="file-link" href="../compose.yml">compose.yml:96–105, 263–270, 395–399</a>
+        </article>
+        <article class="info-card">
+          <h3>Сохранение состояния</h3>
+          <p>Именованные volumes сохраняют PostgreSQL, MinIO, Kafka, ClickHouse, MongoDB, Prometheus и Grafana между перезапусками контейнеров.</p>
+          <a class="file-link" href="../compose.yml">compose.yml:741–755</a>
+        </article>
+      </div>
+    </section>
+
+    <section id="monitoring">
+      <div class="section-heading">
+        <p class="eyebrow">06 / Наблюдаемость</p>
+        <h2>От exporters к дашбордам Grafana</h2>
+        <p>Мониторинг охватывает приложения, контейнеры и хост. Prometheus опрашивает endpoints, Grafana использует его как источник по умолчанию.</p>
+      </div>
+      <div class="monitor-grid">
+        <article class="panel info-card">
+          <h3>Метрики Airflow</h3>
+          <div class="monitor-flow" aria-label="Поток метрик Airflow">
+            <span class="monitor-node">Airflow</span><span class="monitor-arrow">→</span><span class="monitor-node">StatsD Exporter</span><span class="monitor-arrow">→</span><span class="monitor-node">Prometheus</span>
+          </div>
+          <p>Airflow отправляет UDP/TCP-метрики на порт 9125. Exporter публикует их для Prometheus на порту 9102.</p>
+          <a class="file-link" href="../compose.yml">compose.yml:129–133, 232–250</a>
+        </article>
+        <article class="panel info-card">
+          <h3>Источник и дашборды</h3>
+          <div class="monitor-flow" aria-label="Поток данных Grafana">
+            <span class="monitor-node">Prometheus :9090</span><span class="monitor-arrow">→</span><span class="monitor-node">Grafana :3000</span>
+          </div>
+          <p>Provisioning подключает Prometheus автоматически и загружает JSON-дашборды из общего каталога каждые 10 секунд.</p>
+          <a class="file-link" href="../monitoring/grafana/provisioning/datasources/datasource.yml">datasource.yml</a>
+          <span> · </span>
+          <a class="file-link" href="../monitoring/grafana/provisioning/dashboards/dashboard.yml">dashboard.yml</a>
+        </article>
+      </div>
+      <div class="panel info-card" style="margin-top: 18px;">
+        <h3>Targets Prometheus</h3>
+        <p>Интервал опроса по умолчанию — 15 секунд; для ряда exporters задано 30 секунд.</p>
+        <div class="tag-list">
+          <span class="tag">prometheus:9090</span><span class="tag">postgres-exporter:9187</span><span class="tag">statsd-exporter:9102</span><span class="tag">node-exporter:9100</span><span class="tag">cadvisor:8080</span><span class="tag">minio:9000</span><span class="tag">spark-master:8080</span><span class="tag">spark-worker-*:8081</span>
+        </div>
+        <p style="margin-top: 14px;"><a class="file-link" href="../monitoring/prometheus/prometheus.yml">monitoring/prometheus/prometheus.yml:1–54</a></p>
+      </div>
+    </section>
+
+    <section id="repository">
+      <div class="section-heading">
+        <p class="eyebrow">07 / Репозиторий</p>
+        <h2>Где лежит каждая часть системы</h2>
+        <p>Код, конфигурация и данные разделены по каталогам, но монтируются в контейнеры как единая рабочая среда.</p>
+      </div>
+      <div class="structure-grid">
+        <pre class="tree" aria-label="Дерево репозитория">etl_pc/
+├── compose.yml
+├── Dockerfile.airflow
+├── Dockerfile.jupyter
+├── Dockerfile.postgres
+├── airflow/
+│   ├── dags/
+│   ├── tasks/
+│   ├── module/
+│   ├── logs/
+│   └── plugins/
+├── spark/
+│   ├── apps/
+│   ├── conf/
+│   └── external-jars/
+├── jupyter/work/
+│   ├── datasets/
+│   └── *.ipynb
+├── kafka/producer/
+├── postgres/init/
+├── monitoring/
+│   ├── prometheus/
+│   ├── grafana/
+│   └── jmx-exporter/
+├── superset/data/
+├── requirements/
+├── images/
+└── doca/overview.html</pre>
+        <div class="folder-list">
+          <div class="folder"><strong>airflow/</strong><span>DAG-и, Python-задачи и общие коннекторы. Главный pipeline — nyc_taxi_data_pipeline.py.</span></div>
+          <div class="folder"><strong>spark/</strong><span>Пакетные и streaming-приложения, Master/MinIO-конфигурация и предзагруженные JAR-коннекторы.</span></div>
+          <div class="folder"><strong>jupyter/work/</strong><span>Ноутбуки для Spark, Kafka, Iceberg, Redis, ML и исследования NYC Taxi.</span></div>
+          <div class="folder"><strong>monitoring/</strong><span>Prometheus scrape-конфигурация, provisioning и дашборды Grafana. JMX Exporter в Compose закомментирован.</span></div>
+          <div class="folder"><strong>requirements/ + Dockerfiles</strong><span>Python-зависимости и правила сборки Airflow, Jupyter и PostgreSQL.</span></div>
+          <div class="folder"><strong>images/</strong><span>Локальные Docker image archives и Spark-дистрибутив для повторяемой офлайн-сборки.</span></div>
+          <div class="folder"><strong>readme.md</strong><span>Адреса UI, учётные данные, команды запуска и примеры Spark-подключений ко всем хранилищам.</span></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="notes">
+      <div class="section-heading">
+        <p class="eyebrow">08 / Перед запуском</p>
+        <h2>Важные нюансы и границы сценариев</h2>
+        <p>Декларация сервисов в Compose не всегда означает полностью готовый end-to-end процесс. Эти места стоит проверить отдельно.</p>
+      </div>
+      <div class="notice-grid">
+        <article class="notice">
+          <h3>Airflow Connection для Spark</h3>
+          <p>SparkSubmitOperator использует <code>conn_id=spark_cluster</code>, но создание этого Connection в репозитории не описано. Он должен быть настроен заранее.</p>
+          <a class="file-link" href="../airflow/dags/nyc_taxi_data_pipeline.py">airflow/dags/nyc_taxi_data_pipeline.py:93–127</a>
+        </article>
+        <article class="notice critical">
+          <h3>Несовпадение полей Kafka</h3>
+          <p>Producer отправляет <code>event_id</code> и <code>group_id</code>, а Streaming-схема ожидает <code>event</code> и <code>group</code>. Без преобразования JOIN получит пустые ключи.</p>
+          <a class="file-link" href="../kafka/producer/producer.py">producer.py:29–39</a>
+          <span> · </span>
+          <a class="file-link" href="../spark/apps/kafka_enrich/stream_enrich_to_postgres.py">stream_enrich_to_postgres.py:58–78</a>
+        </article>
+        <article class="notice">
+          <h3>Ручные шаги запуска</h3>
+          <p>DAG-и создаются приостановленными, Kafka Producer включён в profile <code>manual</code>, а Superset требует первичной инициализации и создания администратора.</p>
+          <a class="file-link" href="../readme.md">readme.md:275–292, 330–338</a>
+        </article>
+        <article class="notice critical">
+          <h3>Только для локального обучения</h3>
+          <p>Пароли, токены и ключи заданы прямо в Compose и коде. Такая конфигурация удобна для стенда, но не предназначена для production.</p>
+          <a class="file-link" href="../compose.yml">compose.yml</a>
+        </article>
+      </div>
+      <div class="summary">
+        <div class="summary-mark">ETL</div>
+        <p><strong>Главная идея:</strong> Airflow управляет пакетным сценарием, Spark выполняет тяжёлые преобразования, MinIO хранит файловые слои, PostgreSQL публикует результат, а Kafka и Jupyter добавляют потоковый и интерактивный способы работы.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container footer-inner">
+      <span>ETL PC · Автономный архитектурный обзор</span>
+      <span>Источники: compose.yml, readme.md, конфигурации и исходный код репозитория</span>
+    </div>
+  </footer>
+
+  <script>
+    const themeButton = document.getElementById('theme-toggle');
+
+    function updateThemeButton() {
+      const isDark = document.documentElement.dataset.theme === 'dark';
+      themeButton.textContent = isDark ? 'Светлая тема' : 'Тёмная тема';
+      themeButton.setAttribute('aria-pressed', String(isDark));
+    }
+
+    themeButton.addEventListener('click', () => {
+      const nextTheme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+      document.documentElement.dataset.theme = nextTheme;
+      try {
+        localStorage.setItem('etl-overview-theme', nextTheme);
+      } catch (error) {
+      }
+      updateThemeButton();
+    });
+
+    updateThemeButton();
+  </script>
+</body>
+</html>
